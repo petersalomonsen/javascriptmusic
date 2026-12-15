@@ -10,6 +10,7 @@ import { getAudioWorkletModuleUrl } from '../../common/audioworkletmodules.js';
 import { AssemblyScriptMidiSynthAudioWorkletProcessorModule } from './midisynthaudioworkletprocessor.js';
 import { AudioWorkletProcessorSequencerModule } from '../../midisequencer/audioworkletprocessorsequencer.js';
 import { addedAudio } from '../../midisequencer/songcompiler.js';
+import { takeFileFromWorklet } from '../../midisequencer/takenotes.js';
 import { bpm } from '../../midisequencer/pattern.js';
 import { setSynthState } from '../../visualizer/defaultvisualizer.js';
 
@@ -130,6 +131,16 @@ async function connectAudioWorklet(context, wasm_synth_bytes, sequencedata, togg
             if (e.data.synthstate) {
                 // Generic f32 synth state relayed from the wasm → shader uniform.
                 setSynthState(e.data.synthstate);
+                return;
+            }
+            if (e.data.take) {
+                // startRecording({ takes }): one pass over the recorded section
+                // ended. detail: the take file's content (see takenotes.js),
+                // plus `folder` when the song chose one; the take store saves
+                // it and then sends `wasmmusic-take-saved` with its path.
+                window.dispatchEvent(new CustomEvent('wasmmusic-take', {
+                    detail: { ...takeFileFromWorklet(e.data.take), folder: e.data.take.folder || null },
+                }));
                 return;
             }
             if (e.data.signalState || e.data.signalResult) {

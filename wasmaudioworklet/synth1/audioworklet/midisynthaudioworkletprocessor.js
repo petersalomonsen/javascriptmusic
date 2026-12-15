@@ -25,6 +25,10 @@ export function AssemblyScriptMidiSynthAudioWorkletProcessorModule() {
       // a jump (leaving a part, going to a part) cuts across sounding notes:
       // silence them, as a seek does, or they never get their note-off
       AudioWorkletGlobalScope.midisequencer.onJump = () => this.allNotesOff();
+      // startRecording({ takes: true }): each closed take, for the UI and the agent
+      AudioWorkletGlobalScope.midisequencer.onTake = (take) => {
+        this.port.postMessage({ take });
+      };
       AudioWorkletGlobalScope.midisequencer.broadcastSender = (name) => {
         this.port.postMessage({ broadcastSend: name });
       };
@@ -66,6 +70,10 @@ export function AssemblyScriptMidiSynthAudioWorkletProcessorModule() {
         if (msg.data.toggleSongPlay !== undefined) {
           if (!this.playMidiSequence && msg.data.toggleSongPlay) {
             AudioWorkletGlobalScope.midisequencer.clearRecording();
+            AudioWorkletGlobalScope.midisequencer.resumeTakes();
+          }
+          if (this.playMidiSequence && msg.data.toggleSongPlay === false) {
+            AudioWorkletGlobalScope.midisequencer.stopTakes();
           }
           this.playMidiSequence = msg.data.toggleSongPlay;
           if (msg.data.toggleSongPlay === false) {

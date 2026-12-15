@@ -1,5 +1,6 @@
 import { resetTick, setBPM, nextTick, currentTime, waitForBeat, waitDuration, bpm } from './pattern.js';
 import { TrackerPattern, pitchbend, controlchange, createNoteFunctions, noteFunctionKeys } from './trackerpattern.js';
+import { takeEvents, playRecordingPaths } from './takenotes.js';
 import { SEQ_MSG_LOOP, SEQ_MSG_START_RECORDING, SEQ_MSG_STOP_RECORDING, SEQ_MSG_BROADCAST_SEND, SEQ_MSG_BROADCAST_WAIT, SEQ_MSG_WAIT_SIGNAL, SEQ_MSG_PART } from './sequenceconstants.js';
 import { setVideoSchedule, setTextSchedule } from '../visualizer/videoscheduler.js';
 import { setVisualParamSchedule } from '../visualizer/visualparams.js';
@@ -53,6 +54,8 @@ export let recordingStartTimeMillis = 0;
 // Where stopRecording() sits (0 = no stop marker): a note still held there -
 // or held across the loop point of a looping recorded part - ends there.
 export let recordingStopTimeMillis = 0;
+// The song records takes (startRecording({ takes })) rather than one recording.
+export let recordingTakes = false;
 let muted = {};
 let solo = {};
 export let addedAudio = [];
@@ -91,9 +94,64 @@ async function loopHere() {
     output.sendMessage([SEQ_MSG_LOOP]);
 }
 
-function startRecording() {
+// startRecording({ takes: true }): every pass over the recorded section (a
+// part looping at its waitForSignal, the song looping) is its own take
+// instead of overdubbing the previous one. Takes are not played back: each
+// is saved as a file - takes/<part>/001.json, or in the folder given as
+// `takes: 'folder'` - and announced as a `wasmmusic-take` event. Play one
+// with playRecording(path). `leadInMs` (default 120): a note started this
+// close before a pass ends counts as the next pass played early.
+function startRecording(options = {}) {
     recordingStartTimeMillis = currentTime();
-    output.sendMessage([SEQ_MSG_START_RECORDING]);
+    recordingTakes = !!(options && options.takes);
+    if (options && options.takes) {
+        songmessages.push({
+            time: currentTime(),
+            message: [SEQ_MSG_START_RECORDING],
+            takes: typeof options.takes === 'string' ? options.takes.replace(/\/+$/, '') : true,
+            beatMs: beatMs(),
+            ...(options.leadInMs >= 0 ? { leadInMs: options.leadInMs } : {}),
+        });
+    } else {
+        output.sendMessage([SEQ_MSG_START_RECORDING]);
+    }
+}
+
+// The take files the song names, read before it runs: path -> take, or
+// path -> { error } when it could not be read.
+let takeFiles = {};
+
+// Play a take file from here: one track per recorded channel (or the
+// `channel` option's), starts snapped to `quantize` steps per beat when
+// given. Resolves after the take's length, so `await playRecording(...)`
+// moves on after it, as a track does. The path must be a string literal: the
+// file is read before the song runs.
+async function playRecording(path, options = {}) {
+    const take = takeFiles[path];
+    if (!take || take.error) {
+        throw new Error(`playRecording('${path}'): ${take ? take.error : 'not read - the path must be a string literal naming a take file'}`);
+    }
+    const rows = takeEvents(take, options || {});
+    for (const ch of new Set(rows.map((r) => r[0]))) {
+        songargs.createTrack(ch).play(rows.filter((r) => r[0] === ch).map((r) => r[1] < 0
+            ? [r[3], controlchange(r[4], r[2])]
+            : [r[3], noteFunctions[noteFunctionKeys[r[1]]](r[4], r[2])]));
+    }
+    await waitDuration(Math.round(take.lengthBeats * 100) / 100);
+}
+
+// Read the take files `songsource` names (playRecording('...')) with `readText`.
+export async function readTakeFiles(songsource, readText) {
+    const files = {};
+    for (const path of playRecordingPaths(songsource)) {
+        try {
+            const text = readText ? await readText(path) : null;
+            files[path] = text ? JSON.parse(text) : { error: 'no such file' + (readText ? '' : ' (no repo open)') };
+        } catch (e) {
+            files[path] = { error: e.message };
+        }
+    }
+    return files;
 }
 
 function stopRecording() {
@@ -263,6 +321,7 @@ const songargs = {
     'waitDuration': waitDuration,
     'startRecording': startRecording,
     'stopRecording': stopRecording,
+    'playRecording': playRecording,
     'startVideo': startVideo,
     'stopVideo': stopVideo,
     'setVisual': setVisual,
@@ -330,12 +389,16 @@ export const songargkeys = Object.keys(songargs);
 // the real addAudio/addVideo/addImage run below, on the host.
 export async function compileSong(songsource) {
     const { runSongInSandbox } = await import('./quickjssandbox.js');
-    const result = await runSongInSandbox(songsource);
+    const files = await readTakeFiles(songsource, _opfsBinaryReader
+        ? async (path) => { const bytes = await _opfsBinaryReader(path); return bytes ? new TextDecoder().decode(bytes) : null; }
+        : null);
+    const result = await runSongInSandbox(songsource, undefined, files);
 
     songmessages = result.events;
     instrumentNames = result.instrumentNames;
     recordingStartTimeMillis = result.recordingStartTimeMillis;
     recordingStopTimeMillis = result.recordingStopTimeMillis || 0;
+    recordingTakes = !!result.recordingTakes;
     // The song's setBPM() ran inside the sandbox, against the GUEST's copy of
     // pattern.js. Without this the host stays at the 110 default, and
     // insertMidiRecording — which reads `bpm` from the host module — writes a
@@ -378,7 +441,9 @@ export async function compileSong(songsource) {
 // Native (non-sandboxed) compile: runs the song source in the host JS engine
 // with full privileges. Used inside the QuickJS guest (where the "host"
 // engine is the sandbox itself) and by the embeddable songcompiler bundle.
-export async function compileSongUnsafe(songsource) {
+// `files`: the take files the song plays (see readTakeFiles).
+export async function compileSongUnsafe(songsource, files = {}) {
+    takeFiles = files;
     return await generateSong(new AsyncFunction(songargkeys, songsource));
 }
 
@@ -398,6 +463,7 @@ export async function generateSong(songfunc) {
     beatsPerBar = 4;
     loopPartsOn = true;
     recordingStopTimeMillis = 0;
+    recordingTakes = false;
 
     resetTick();
 

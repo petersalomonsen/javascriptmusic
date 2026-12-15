@@ -35,10 +35,101 @@ export function AudioWorkletProcessorSequencerModule() {
       // The processor wires this to a port.postMessage so the main thread
       // can emit on a BroadcastChannel.
       this.broadcastSender = null;
+      // ---- takes ----
+      // startRecording({ takes: true }): every pass over the recorded section
+      // (a looping part wrapping, the song looping, a jump away) closes the
+      // current take and starts a new one, instead of overdubbing the
+      // previous pass. Takes are not played back, and not kept here: each
+      // closed take goes to onTake (the processor posts it to the main
+      // thread, which saves it as a file).
+      this.takesMode = false;
+      this.takeLeadInMs = 120;
+      this.takesFolder = null;     // startRecording({ takes: 'folder' })
+      this.takesBeatMs = 0;        // the tempo where recording started
+      this.take = null;            // the open take, or null
+      this.takeCount = 0;
+      this.carriedOffs = new Set(); // keys held across a boundary: their next note-off belongs to the closed take
+      this.onTake = null;
     }
 
     clearRecording() {
       this.recorded = {};
+    }
+
+    // ---- takes ----
+    _openTake() {
+      const part = this._currentPart();
+      this.take = { index: ++this.takeCount, part: part ? part.name : null, folder: this.takesFolder,
+        beatMs: (part && part.beatMs) || this.takesBeatMs, startMs: this.getCurrentTime(), notes: [] };
+    }
+
+    // Close the open take at `endMs`. A note started in the last `leadInMs`
+    // is the next pass played a little early: it moves to the next take (at
+    // the same distance before that take's start). A note still held is ended
+    // at `endMs`; its real note-off, when it comes, is dropped.
+    _closeTake(endMs, complete) {
+      const take = this.take;
+      if (!take) return [];
+      this.take = null;
+      const key = (e) => ((e[1] & 0x0f) << 8) | e[2];
+      const isOn = (e) => (e[1] & 0xf0) === 0x90 && e[3] > 0;
+      const isOff = (e) => (e[1] & 0xf0) === 0x80 || ((e[1] & 0xf0) === 0x90 && e[3] === 0);
+      const moved = new Set();
+      const keep = [];
+      const early = [];
+      for (const e of take.notes) {
+        if (complete && isOn(e) && e[0] > endMs - this.takeLeadInMs) {
+          moved.add(key(e));
+          early.push(e);
+        } else if (isOff(e) && moved.has(key(e))) {
+          moved.delete(key(e));
+          early.push(e);
+        } else {
+          keep.push(e);
+        }
+      }
+      const held = new Map();
+      for (const e of keep) {
+        if (isOn(e)) held.set(key(e), e);
+        else if (isOff(e)) held.delete(key(e));
+      }
+      for (const [k, e] of held) {
+        keep.push([endMs, 0x80 | (e[1] & 0x0f), e[2], 0]);
+        this.carriedOffs.add(k);
+      }
+      const closed = { ...take, endMs, complete, notes: keep };
+      if (this.onTake) this.onTake(closed);
+      // early notes, timed relative to the boundary (negative: before it)
+      return early.map((e) => [e[0] - endMs, e[1], e[2], e[3]]);
+    }
+
+    // One pass ended at `endMs` and the playhead is now at the next pass's
+    // start: close the take and open the next, carrying early notes over.
+    _takeBoundary(endMs) {
+      if (!this.takesMode || !this.recordingActive || !this.take) return;
+      const early = this._closeTake(endMs, true);
+      this._openTake();
+      for (const e of early) this.take.notes.push([this.take.startMs + e[0], e[1], e[2], e[3]]);
+    }
+
+    // Playback stopped mid-pass: the take is interrupted.
+    stopTakes() {
+      if (this.take) this._closeTake(this.getCurrentTime(), false);
+    }
+
+    // Playback started again: a new take, if the playhead is recording.
+    resumeTakes() {
+      if (!this.take && this.recordingActive && this.takesMode) this._openTake();
+    }
+
+    // From a startRecording event: takes on or off, their folder, the
+    // lead-in window and the tempo.
+    _setTakesMode(evt) {
+      this.takesMode = !!(evt && evt.takes);
+      if (!this.takesMode) return;
+      this.takesFolder = typeof evt.takes === 'string' ? evt.takes : null;
+      if (evt.leadInMs >= 0) this.takeLeadInMs = evt.leadInMs;
+      if (evt.beatMs > 0) this.takesBeatMs = evt.beatMs;
     }
 
     setSequenceData(sequencedata) {
@@ -57,7 +148,7 @@ export function AudioWorkletProcessorSequencerModule() {
       this.parts = {};
       sequencedata.forEach((evt, index) => {
         if (evt.message && evt.message.length === 1 && evt.message[0] === SEQ_MSG_PART && evt.name) {
-          this.parts[evt.name] = { time: evt.time, barMs: evt.barMs || 0, index };
+          this.parts[evt.name] = { time: evt.time, barMs: evt.barMs || 0, beatMs: evt.beatMs || 0, index };
         }
       });
       if (sequencedata.length > 0) {
@@ -71,7 +162,15 @@ export function AudioWorkletProcessorSequencerModule() {
         this.recordingActive = true;
       } else {
         this.recordingActive = false;
-      }    
+      }
+      this._setTakesMode(startRecordingEntry);
+      // A song that no longer records takes ends the open one and starts
+      // the numbering afresh.
+      if (!this.takesMode) {
+        if (this.take) this._closeTake(this.getCurrentTime(), false);
+        this.takeCount = 0;
+        this.carriedOffs.clear();
+      }
       // update sequence
       if (this.sequence.length > 0 && sequencedata.length > 0) {
         // Replace while playing
@@ -86,6 +185,10 @@ export function AudioWorkletProcessorSequencerModule() {
         this.currentFrame = 0;
       }
       this.sequence = sequencedata;
+      // A live recompile keeps the open take; recording that ended (or a
+      // sequence without takes) closes it as interrupted.
+      if (this.take && !(this.recordingActive && this.takesMode)) this._closeTake(this.getCurrentTime(), false);
+      if (!this.take && this.recordingActive && this.takesMode) this._openTake();
       if (carried && this.performanceMode) this._carryOver(carried);
     }
 
@@ -107,6 +210,15 @@ export function AudioWorkletProcessorSequencerModule() {
     }
 
     onmidi(data) {
+      if (this.recordingActive && this.takesMode) {
+        if (!this.take) return;
+        const type = data[0] & 0xf0;
+        const k = ((data[0] & 0x0f) << 8) | data[1];
+        if (type === 0x90 && data[2] > 0) this.carriedOffs.delete(k);
+        else if ((type === 0x80 || type === 0x90) && this.carriedOffs.delete(k)) return; // ended in the previous take
+        this.take.notes.push([this.getCurrentTime(), data[0], data[1], data[2]]);
+        return;
+      }
       if (this.recordingActive) {
         if (!this.recorded[this.currentFrame]) {
           this.recorded[this.currentFrame] = [];
@@ -136,7 +248,13 @@ export function AudioWorkletProcessorSequencerModule() {
       this.wait = null;
       this.jump = null;
       this.pendingSignal = null;
+      const from = this.getCurrentTime();
       this._seek(time);
+      // the performer moved the playhead: the pass was interrupted
+      if (this.take) {
+        this._closeTake(from, false);
+        if (this.recordingActive && this.takesMode) this._openTake();
+      }
     }
 
     // Move the playhead to `time` (ms): the next event to fire is the first at or after it.
@@ -192,8 +310,9 @@ export function AudioWorkletProcessorSequencerModule() {
     // The playhead moved somewhere else (not a loop wrap): notes sounding
     // across the cut would never see their note-off, so the processor
     // silences them — the same as after a seek.
-    _jumped() {
+    _jumped(fromMs) {
       if (this.onJump) this.onJump();
+      this._takeBoundary(fromMs);
     }
 
     // Continue past a wait: the song resumes right after the wait event.
@@ -247,11 +366,12 @@ export function AudioWorkletProcessorSequencerModule() {
 
     _performJump() {
       const j = this.jump;
+      const from = this.getCurrentTime();
       this.jump = null;
       if (j.wait) this.wait = null;
       if (j.target) this._seekToPart(j.target);
       else this._continuePast(j.wait);
-      this._jumped();
+      this._jumped(from);
       this._notify({ resumed: j.wait ? j.wait.name : null, goTo: j.goTo || null });
     }
 
@@ -273,8 +393,9 @@ export function AudioWorkletProcessorSequencerModule() {
           // the clock is frozen: resume at once
           this.wait = null;
           this.waitingForSignal = null;
+          const from = this.getCurrentTime();
           if (target) this._seekToPart(target); else this._continuePast(w);
-          if (target) this._jumped();
+          if (target) this._jumped(from);
           this._notify({ resumed: w.name, goTo: goTo || null });
           return { resumed: true, goTo: goTo || null };
         }
@@ -322,6 +443,7 @@ export function AudioWorkletProcessorSequencerModule() {
         // loop end lands first, above, since it is never later than this)
         if (currentTime >= this.wait.time) {
           this._seekLoopStart(this.wait);
+          this._takeBoundary(this.wait.time);
           currentTime = this.getCurrentTime();
         }
       }
@@ -347,9 +469,12 @@ export function AudioWorkletProcessorSequencerModule() {
               break;
             case SEQ_MSG_START_RECORDING:
               this.recordingActive = true;
+              this._setTakesMode(this.sequence[this.sequenceIndex]);
+              if (this.takesMode && !this.take) this._openTake();
               this.sequenceIndex++;
               break;
             case SEQ_MSG_STOP_RECORDING:
+              this._closeTake(this.sequence[this.sequenceIndex].time, true);
               this.recordingActive = false;
               this.sequenceIndex++;
               break;
@@ -375,7 +500,7 @@ export function AudioWorkletProcessorSequencerModule() {
               if (!this.performanceMode || evt.inert) {
                 // inert (export, or loopParts(false)): the default applies — continue, or go to a part
                 const target = evt.default && evt.default !== 'continue' ? this.parts[evt.default] : null;
-                if (target) { this._seekToPart(target); this._jumped(); return; }
+                if (target) { this._seekToPart(target); this._jumped(currentTime); return; }
                 break;
               }
               if (!this.wait && this.pendingSignal) {
@@ -403,6 +528,7 @@ export function AudioWorkletProcessorSequencerModule() {
               }
               // loop the part from its start; the next pass reaches this wait again
               this._seekLoopStart(this.wait);
+              this._takeBoundary(this.wait.time);
               return;
             }
           }
@@ -411,8 +537,10 @@ export function AudioWorkletProcessorSequencerModule() {
           }
         }
         if (loop) {
+          const loopEnd = this.sequence[this.sequenceIndex].time;
           this.sequenceIndex = 0;
           this.currentFrame = 0;
+          this._takeBoundary(loopEnd);
           break;
         }
 

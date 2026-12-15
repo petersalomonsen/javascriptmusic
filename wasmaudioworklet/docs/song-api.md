@@ -480,8 +480,75 @@ setVisual('bloom', 1.0, 4);         // ramp up over 4 seconds
 
 ## Recording Functions
 
-### `startRecording()`
+### `startRecording(options = {})`
 Starts recording MIDI input.
+
+- `takes` (`true` or a folder, default off): record **takes**. Without it, a
+  looping section is overdubbed: every pass adds to the notes of the previous
+  ones, which play back. With takes, every pass is its own take: a part
+  looping at its `waitForSignal`, the song looping, or leaving the part closes
+  the current take and starts the next one. Takes are not played back; each
+  is saved as a file in the repo, `takes/<part>/001.json`, `002.json`, ... —
+  or in the folder given, `takes: 'takes/level3/intro'`.
+- `leadInMs` (number, default `120`): with takes, a note started this close
+  before a pass ends counts as the next pass played a little early (an
+  upbeat into the loop's first beat), not as the end of this one.
+
+```javascript
+definePartStart('phrase1');
+startRecording({ takes: true });
+await melodyBars1to2();
+await waitForSignal('go');      // loops: one take file per pass
+definePartStart('phrase2');
+await melodyBars3to4();
+await waitForSignal('go');
+stopRecording();
+```
+
+A take file holds the pass in beats from its start, so it does not depend on
+where the part is or the tempo it was played at:
+
+```json
+{ "format": "wasmmusic-take-v1", "part": "phrase1", "index": 7, "complete": true,
+  "beatMs": 500, "lengthBeats": 4, "recordedAt": "2026-12-15T10:12:03.000Z",
+  "notes": [[-0.08, 144, 72, 100], [0.42, 128, 72, 0]] }
+```
+
+A note played a little early has a negative beat. A note held across the end
+of a pass is ended there, and its note-off is not counted in the next take.
+`complete` is false when the pass was cut short (a seek, stopping playback, a
+recompile that ends the recording). A pass with no note played is not
+saved (it still sends `wasmmusic-take`). Takes need a repo (`?gitrepo=<name>`);
+without one they are not saved and the console says so. Take files are
+ordinary new files: they go with the next commit unless deleted.
+
+Two events on `window` follow each take: `wasmmusic-take` as soon as the pass
+ends (`detail`: the file's content), then `wasmmusic-take-saved` once it is
+written (`detail: { path, take }`).
+
+**The 📋 button** (`window.insertRecording(quantizeStepsPerBeat)`): with takes,
+it inserts `await playRecording('<newest take>');` at the cursor. With the
+cursor on a `playRecording(...)` line, or the call selected, it instead
+replaces the call by the take's notes as track code ("baking" it, so the song
+no longer needs the file); undo brings the call back.
+
+### `playRecording(path, options = {})`
+Plays a take file from the current position: one track per recorded channel.
+Resolves after the take's length, so `await playRecording(...)` moves on after
+it, like a track; without `await` it plays alongside what follows.
+
+- `channel` (number): play on this channel instead of the recorded one.
+- `quantize` (steps per beat): snap note starts (not lengths) to that grid.
+
+```javascript
+definePartStart('phrase1');
+await playRecording('takes/phrase1/007.json');
+await playRecording('takes/phrase1/004.json', { channel: 2, quantize: 4 });
+```
+
+`path` must be a string literal: the files a song names are read from the repo
+before the song runs. A note played early starts on the take's first beat. A
+baked take (📋) plays exactly the same notes.
 
 ### `stopRecording()`
 Stops recording MIDI input.

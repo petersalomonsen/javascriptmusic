@@ -28,6 +28,7 @@ import { parseNote, noteName } from '../audioprobe/audioanalysis.js';
 import { runAgentTurn, runSpecialistTurn, resolveBaseUrl, DEFAULT_MODEL, SERVERLESS_PROMPT_SUFFIX,
   compactConversation, conversationChars, COMPACT_AT_CHARS, toOpenAiTools } from './nearai-core.js';
 import { toolDefsForRole, toolNamesForRole, specialistRoleForTool } from './tools-def.js';
+import { TAKE_FORMAT, playRecordingPaths, bakeTakeInSource, takeToSource, checkTake } from '../midisequencer/takenotes.js';
 import { loadPass, clearPass, passRemainingSeconds, HEADER_PASS } from '../near/x402-client.js';
 
 // The same-origin Pages Function. Works in production and, since devserver.js
@@ -384,6 +385,49 @@ const registry = {
     const result = await registry.write_faust({ path: rel, source: edited.text });
     if (result && result.__error) return result;
     return `${rel} edited (${edited.count} replacement(s)) and re-transpiled. ${result}`;
+  },
+
+  // ---- recorded takes (OPFS repo, takes/<part>/NNN.json) ----
+  list_takes: async ({ folder, limit } = {}) => {
+    const prefix = (folder || 'takes').replace(/\/+$/, '') + '/';
+    let files;
+    try { files = (await listfiles(prefix)).filter((f) => f.startsWith(prefix) && f.endsWith('.json')); }
+    catch (e) { return faustUnavailable(e); }
+    const used = new Set(playRecordingPaths(songsourceeditor.doc.getValue()));
+    const takes = [];
+    for (const path of files) {
+      try {
+        const t = JSON.parse(await readfile(path));
+        if (t.format !== TAKE_FORMAT) continue;
+        takes.push({ path, t });
+      } catch { /* not a take file */ }
+    }
+    if (!takes.length) return `(no takes under ${prefix} — record with startRecording({ takes: true }) in the song)`;
+    takes.sort((a, b) => String(b.t.recordedAt).localeCompare(String(a.t.recordedAt)) || b.path.localeCompare(a.path));
+    const shown = takes.slice(0, limit > 0 ? limit : 20);
+    const lines = shown.map(({ path, t }) => {
+      const notes = t.notes.filter((e) => (e[1] & 0xf0) === 0x90 && e[3] > 0).length;
+      return `${path}  part ${t.part ?? '-'}, take ${t.index}, ${notes} note${notes === 1 ? '' : 's'}, ${t.lengthBeats} beats`
+        + `${t.complete ? '' : ', INTERRUPTED'}, recorded ${t.recordedAt}${used.has(path) ? '  [in the song]' : ''}`;
+    });
+    if (takes.length > shown.length) lines.push(`(${takes.length - shown.length} older not shown)`);
+    return lines.join('\n');
+  },
+
+  bake_take: async ({ path, quantize, channel } = {}) => {
+    let take;
+    try {
+      take = JSON.parse(await readfile(path));
+      checkTake(take, path);
+    } catch (e) { return { __error: `bake_take: ${path}: ${e.message} (list_takes shows the takes)` }; }
+    const defaults = { quantize: quantize > 0 ? quantize : undefined, channel: Number.isInteger(channel) ? channel : undefined };
+    const { text, count } = bakeTakeInSource(songsourceeditor.doc.getValue(), path, take, defaults);
+    if (!count) {
+      return `the song has no playRecording('${path}') call, so nothing was changed. The take as track code `
+        + `(place it with edit_song; the last line waits for the take's length):\n${takeToSource(take, defaults, { comment: `take ${path}` })}`;
+    }
+    writeEditor(songsourceeditor, text);
+    return [`baked ${path} into the song (${count} call${count === 1 ? '' : 's'} replaced) — compile to hear it`, ...songSourceWarnings(text)].join(' ');
   },
 
   // ---- git history (OPFS repo) — inspect commits / restore a committed file ----
