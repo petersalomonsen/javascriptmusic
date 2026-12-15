@@ -34,6 +34,7 @@ const GUEST_SOURCE_FILES = [
     'pattern.js',
     'textimage.js',
     'trackerpattern.js',
+    'takenotes.js',
     'songcompiler.js',
 ];
 
@@ -66,9 +67,10 @@ songargs.addImage = async (name, url, cache = true) => {
 
 export async function __runSong() {
     const songsource = await env.callHostAsync({ function_name: 'getSongSource' });
+    const files = JSON.parse(await env.callHostAsync({ function_name: 'getSongFiles' }));
     const result = { error: null };
     try {
-        result.events = await compileSongUnsafe(songsource);
+        result.events = await compileSongUnsafe(songsource, files);
     } catch (e) {
         result.error = {
             message: (e && e.message) || String(e),
@@ -79,6 +81,7 @@ export async function __runSong() {
     result.instrumentNames = instrumentNames;
     result.recordingStartTimeMillis = recordingStartTimeMillis;
     result.recordingStopTimeMillis = recordingStopTimeMillis;
+    result.recordingTakes = recordingTakes;
     // setBPM() ran in HERE, so the host's copy of pattern.js still holds the
     // default. Anything host-side that reads the tempo — inserting a recorded
     // take is the one that bites — needs it carried back across.
@@ -128,12 +131,18 @@ function getGuestSource() {
     return guestSourcePromise;
 }
 
-export async function runSongInSandbox(songsource, timeoutMs = SANDBOX_TIMEOUT_MS) {
+// `files`: the take files the song plays, read by the host beforehand (see
+// readTakeFiles in songcompiler.js) - the guest has no file access.
+export async function runSongInSandbox(songsource, timeoutMs = SANDBOX_TIMEOUT_MS, files = {}) {
     const guestSource = await getGuestSource();
     const quickjs = await (await getCreateQuickJS())();
     quickjs.setMemoryLimit(SANDBOX_MEMORY_LIMIT);
     quickjs.hostFunctions['getSongSource'] = async () =>
         quickjs.allocateJSstring(songsource);
+    quickjs.hostFunctions['getSongFiles'] = async () => {
+        quickjs.wasmInstance.set_eval_deadline(Date.now() + timeoutMs);
+        return quickjs.allocateJSstring(JSON.stringify(files || {}));
+    };
 
     const bytecode = quickjs.compileToByteCode(guestSource, 'songcompiler-sandbox.js');
     const mod = quickjs.loadByteCode(bytecode);

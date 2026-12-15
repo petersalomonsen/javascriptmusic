@@ -1,6 +1,7 @@
 import { loadScript, loadCSS } from './common/scriptloader.js';
 import { addedAudio, compileSong as compileMidiSong, convertEventListToByteArraySequence, createMultipatternSequence, getSongParts, instrumentNames as midiInstrumentNames, setOpfsBinaryReader } from './midisequencer/songcompiler.js';
 import { insertMidiRecording } from './midisequencer/editorfunctions.js';
+import { startTakeStore } from './midisequencer/takestore.js';
 import { postSong as wamPostSong, exportWAMAudio } from './webaudiomodules/wammanager.js';
 import { insertRecording as insertRecording4klang } from './4klangsequencer/editorfunctions.js';
 import './webaudiomodules/preseteditor.js';
@@ -491,8 +492,11 @@ process = os.sawtooth(freq) * gain * en.adsr(0.01, 0.1, 0.7, 0.2, gate);
             }
             // Optional arg: steps-per-beat to snap the take to on the way in
             // (the toolbar button passes nothing, keeping the raw timing).
+            // With takes, a marked playRecording(...) call is baked into
+            // notes; otherwise the newest take is referenced.
             window.insertRecording = (quantizeStepsPerBeat) =>
-                insertMidiRecording(insertStringIntoEditor, quantizeStepsPerBeat);
+                insertMidiRecording(insertStringIntoEditor, quantizeStepsPerBeat, songsourceeditor)
+                    .catch((e) => console.error('insert recording:', e.message));
             try {
                 const eventlist = await compileMidiSong(songsource);
                 if (midiInstrumentNames.length > 0) {
@@ -900,6 +904,9 @@ process = os.sawtooth(freq) * gain * en.adsr(0.01, 0.1, 0.7, 0.2, gate);
     // already playing picks up the changes without restarting playback (and
     // nothing starts playing when stopped).
     window.saveSong = compileAndPostSong;
+    // startRecording({ takes }): save each take as a file in the repo (with
+    // no repo open, a warning says the takes are not saved)
+    startTakeStore();
 
     let storedsongcode = localStorage.getItem('storedsongcode');
     let storedsynthcode = localStorage.getItem('storedsynthcode');
