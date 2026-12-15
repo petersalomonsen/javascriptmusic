@@ -76,7 +76,7 @@ expose.
 ```sh
 cd tools/claude-bridge
 npm install
-npm start            # listens on ws://localhost:17890
+npm start            # listens on ws://127.0.0.1:17890
 ```
 
 Open the web app with a git repo (e.g. `?gitrepo=…`). The relay logs
@@ -92,6 +92,9 @@ Open the web app with a git repo (e.g. `?gitrepo=…`). The relay logs
 ## Configuration
 
 - `CLAUDE_BRIDGE_PORT` — WebSocket port (default `17890`).
+- `CLAUDE_BRIDGE_HOST` — interface to listen on (default `127.0.0.1`, loopback
+  only). A connected client can write files into the mirror dir, so only widen
+  this (e.g. `0.0.0.0` inside a container with port forwarding) on a trusted network.
 
 ## Caveats
 

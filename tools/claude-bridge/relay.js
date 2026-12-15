@@ -51,6 +51,9 @@ import { fileURLToPath } from 'node:url';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WORK_DIR = resolve(__dirname, 'work');
 const WS_PORT = Number(process.env.CLAUDE_BRIDGE_PORT) || 17890;
+// Loopback only by default: a connected client can write files into WORK_DIR,
+// so the relay must not be reachable from other machines on the network.
+const WS_HOST = process.env.CLAUDE_BRIDGE_HOST || '127.0.0.1';
 
 // Engine source root. Per-subdir symlinks point at these so user files
 // like `synth.ts` can do `import {…} from '../mixes/globalimports'` and
@@ -168,10 +171,10 @@ async function setupSubdirScaffolding(absSubdir) {
     }
 }
 
-const wss = new WebSocketServer({ port: WS_PORT });
+const wss = new WebSocketServer({ host: WS_HOST, port: WS_PORT });
 
 wss.on('listening', () => {
-    process.stderr.write(`[claude-bridge] WS on ws://localhost:${WS_PORT}\n`);
+    process.stderr.write(`[claude-bridge] WS on ws://${WS_HOST}:${WS_PORT}\n`);
     process.stderr.write(`[claude-bridge] mirror dir: ${WORK_DIR}\n`);
 });
 
