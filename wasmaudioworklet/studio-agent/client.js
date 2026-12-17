@@ -29,6 +29,7 @@ import { runAgentTurn, runSpecialistTurn, resolveBaseUrl, DEFAULT_MODEL, SERVERL
   compactConversation, conversationChars, COMPACT_AT_CHARS, toOpenAiTools } from './nearai-core.js';
 import { toolDefsForRole, toolNamesForRole, specialistRoleForTool } from './tools-def.js';
 import { TAKE_FORMAT, playRecordingPaths, bakeTakeInSource, takeToSource, checkTake } from '../midisequencer/takenotes.js';
+import { takeDeleted } from '../midisequencer/takestore.js';
 import { loadPass, clearPass, passRemainingSeconds, HEADER_PASS } from '../near/x402-client.js';
 
 // The same-origin Pages Function. Works in production and, since devserver.js
@@ -428,6 +429,25 @@ const registry = {
     }
     writeEditor(songsourceeditor, text);
     return [`baked ${path} into the song (${count} call${count === 1 ? '' : 's'} replaced) — compile to hear it`, ...songSourceWarnings(text)].join(' ');
+  },
+
+  delete_takes: async ({ paths } = {}) => {
+    const list = (Array.isArray(paths) ? paths : String(paths ?? '').split(/[\s,]+/)).filter((p) => typeof p === 'string' && p);
+    if (!list.length) return { __error: 'delete_takes: no paths given (list_takes shows the takes)' };
+    const played = new Set(playRecordingPaths(songsourceeditor.doc.getValue()));
+    const deleted = [], kept = [];
+    for (const path of new Set(list)) {
+      if (played.has(path)) { kept.push(`${path}: the song plays it (bake_take it or remove the call first)`); continue; }
+      try { checkTake(JSON.parse(await readfile(path)), path); }
+      catch (e) { kept.push(`${path}: ${/not a take file/.test(e.message) ? e.message : 'no such take'}`); continue; }
+      await unlinkfile(path);
+      takeDeleted(path);
+      deleted.push(path);
+    }
+    const lines = [];
+    if (deleted.length) lines.push(`deleted ${deleted.length} take${deleted.length === 1 ? '' : 's'}: ${deleted.join(', ')}`);
+    if (kept.length) lines.push(`not deleted:\n${kept.join('\n')}`);
+    return deleted.length ? lines.join('\n') : { __error: `delete_takes: ${lines.join('\n')}` };
   },
 
   // ---- git history (OPFS repo) — inspect commits / restore a committed file ----

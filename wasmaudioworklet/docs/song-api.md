@@ -520,7 +520,9 @@ of a pass is ended there, and its note-off is not counted in the next take.
 recompile that ends the recording). A pass with no note played is not
 saved (it still sends `wasmmusic-take`). Takes need a repo (`?gitrepo=<name>`);
 without one they are not saved and the console says so. Take files are
-ordinary new files: they go with the next commit unless deleted.
+ordinary new files: they go with the next commit unless deleted. The studio
+agent lists them (`list_takes`) and deletes the ones you don't want
+(`delete_takes`; it won't delete a take the song still plays).
 
 Two events on `window` follow each take: `wasmmusic-take` as soon as the pass
 ends (`detail`: the file's content), then `wasmmusic-take-saved` once it is

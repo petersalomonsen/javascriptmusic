@@ -46,6 +46,12 @@ async function saveTake(detail) {
     window.dispatchEvent(new CustomEvent('wasmmusic-take-saved', { detail: { path, take } }));
 }
 
+// A take file was deleted: 📋 no longer offers it as the newest take. Its
+// number is not reused, so a new take never takes a deleted one's name.
+export function takeDeleted(path) {
+    if (latestTakePath === path) latestTakePath = null;
+}
+
 let started = false;
 export function startTakeStore() {
     if (started) return;
