@@ -115,6 +115,13 @@ test('each pass over a looping part is saved as a take file; 📋 references and
     expect(noCall).toContain('nothing was changed');
     expect(noCall).toContain('d6(');
 
+    // delete_takes: not a take the song plays, not a non-take file
+    await page.evaluate((path) => document.querySelector('app-javascriptmusic').shadowRoot
+        .querySelector('#editor .CodeMirror').CodeMirror.setValue(`setBPM(120);\nawait playRecording('${path}');\n`), two.path);
+    const refused = await page.evaluate((path) => window.studioAgentRunTool('delete_takes', { paths: `${path}, song.js` }), two.path);
+    expect(refused.__error).toContain('the song plays it');
+    expect(refused.__error).toMatch(/song\.js: (no such take|.*not a take file)/);
+
     // 📋 with no call marked: a reference to the newest take, at the cursor
     const latest = all[all.length - 1].path;
     const editorText = () => page.evaluate(() => document.querySelector('app-javascriptmusic').shadowRoot
@@ -138,4 +145,11 @@ test('each pass over a looping part is saved as a take file; 📋 references and
     expect(baked).toContain(`// take ${two.path}`);
     expect(baked).toMatch(/createTrack\(0\)\.play\(\[[\s\S]*d6\([\d.]+, 100\)[\s\S]*e6\(/);
     expect(baked).toMatch(/await waitDuration\(4(\.0\d)?\);/);
+
+    // once baked, the song no longer plays it: delete_takes removes the file
+    const deleted = await page.evaluate((path) => window.studioAgentRunTool('delete_takes', { paths: path }), two.path);
+    expect(deleted).toBe(`deleted 1 take: ${two.path}`);
+    const after = await page.evaluate(() => window.studioAgentRunTool('list_takes', {}));
+    expect(after).not.toContain(two.path);
+    expect(after).toContain(one.path);
 });
