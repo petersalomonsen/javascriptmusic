@@ -14,6 +14,11 @@ export function AssemblyScriptMidiSynthAudioWorkletProcessorModule() {
       // Throttled to keep the port quiet; runs regardless of sequencer play
       // state so song-side animation/state keeps updating while paused.
       this.synthStateRelayCounter = 0;
+      // The sequencer is global to the worklet scope and outlives a
+      // processor (the module is added once). A take still open from the
+      // previous processor must not run on into this one's playhead, which
+      // starts again at 0: end it as interrupted, where it was.
+      AudioWorkletGlobalScope.midisequencer.stopTakes();
       AudioWorkletGlobalScope.midisequencer.currentFrame = 0;
       // Sequencer fires this from inside onprocess when a SEQ_MSG_BROADCAST_SEND
       // event is hit. Wire it to a port message so the main thread can
@@ -147,6 +152,9 @@ export function AssemblyScriptMidiSynthAudioWorkletProcessorModule() {
         }
 
         if (msg.data.terminate) {
+          // stopping audio interrupts the take, as pausing does - and while
+          // the port is still open, so the take is saved
+          AudioWorkletGlobalScope.midisequencer.stopTakes();
           this.processorActive = false;
           this.port.close();
         }

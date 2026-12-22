@@ -156,13 +156,21 @@ export function AudioWorkletProcessorSequencerModule() {
         this.clearRecording();
       }
       
-      const startRecordingEntry = sequencedata.find(entry => entry.message.length === 1 && entry.message[0] === SEQ_MSG_START_RECORDING);
-
-      if (startRecordingEntry && startRecordingEntry.time <= this.getCurrentTime()) {
-        this.recordingActive = true;
-      } else {
-        this.recordingActive = false;
+      // Recording is on where the playhead is if the last start/stop
+      // recording marker before it is a start - not merely if the song's
+      // first startRecording is behind it: past a stopRecording (the song
+      // has moved on from the recorded part) a recompile must not start
+      // recording again.
+      const isMarker = (entry, type) => entry.message.length === 1 && entry.message[0] === type;
+      const now = this.getCurrentTime();
+      let lastMarker = null;
+      for (const entry of sequencedata) {
+        if (entry.time > now) break;
+        if (isMarker(entry, SEQ_MSG_START_RECORDING) || isMarker(entry, SEQ_MSG_STOP_RECORDING)) lastMarker = entry;
       }
+      this.recordingActive = !!lastMarker && isMarker(lastMarker, SEQ_MSG_START_RECORDING);
+      const startRecordingEntry = this.recordingActive ? lastMarker
+        : sequencedata.find(entry => isMarker(entry, SEQ_MSG_START_RECORDING));
       this._setTakesMode(startRecordingEntry);
       // A song that no longer records takes ends the open one and starts
       // the numbering afresh.
@@ -211,7 +219,7 @@ export function AudioWorkletProcessorSequencerModule() {
 
     onmidi(data) {
       if (this.recordingActive && this.takesMode) {
-        if (!this.take) return;
+        if (!this.take || data[0] >= 0xf0) return;   // system messages are not part of a take
         const type = data[0] & 0xf0;
         const k = ((data[0] & 0x0f) << 8) | data[1];
         if (type === 0x90 && data[2] > 0) this.carriedOffs.delete(k);
