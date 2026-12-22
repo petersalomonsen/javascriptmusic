@@ -341,7 +341,7 @@ export function initAudioWorkletNode(componentRoot) {
                     const velocity = msgType === 0x80 ? 0 : msg.data[2];
 
                     processNoteMessage(note, velocity);
-                } else {
+                } else if (msgType !== 0xf0) {   // not a system message (see below)
                     onmidi([msgType + channel, msg.data[1], msg.data[2]]);
                 }
             };
@@ -364,7 +364,10 @@ export function initAudioWorkletNode(componentRoot) {
                 const velocity = msgType === 0x80 ? 0 : msg.data[2];
 
                 processNoteMessage(note, velocity);
-            } else {
+            } else if (msgType !== 0xf0) {
+                // system messages (0xF0-0xFF: active sensing, clock, sysex)
+                // have no channel: re-channelled they would read as bogus
+                // channel messages, and end up in recorded takes
                 onmidi([msgType + channel, msg.data[1], msg.data[2]]);
             }
         };

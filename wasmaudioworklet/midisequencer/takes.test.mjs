@@ -173,3 +173,33 @@ test('a take knows its folder and tempo; nothing is kept in the worklet', () => 
   assert.equal(seq.takes, undefined);
   assert.equal(seq.getTakes, undefined);
 });
+
+test('a recompile past stopRecording does not start recording again', () => {
+  // the recorded part, then the song moves on: a later part plays unrecorded
+  const song = [
+    part('rec', 0), record(0), on(0, 48), off(400, 48), { time: BAR, message: [SEQ_MSG_STOP_RECORDING] },
+    part('after', BAR), on(BAR, 50), off(BAR + 400, 50), on(3 * BAR, 52),
+  ];
+  const { seq, takes, play, runTo } = rig(song, { performance: false });
+  play(500, 0x90, 60, 90); play(600, 0x80, 60, 0);
+  runTo(2500);                    // past the stop: the take is closed
+  assert.equal(takes.length, 1);
+  seq.setSequenceData(song);      // a live recompile in the unrecorded part
+  assert.equal(seq.recordingActive, false);
+  assert.equal(seq.take, null, 'no take opened after the stop');
+  play(3000, 0x90, 62, 90); play(3100, 0x80, 62, 0);
+  seq.stopTakes();
+  assert.equal(takes.length, 1, 'nothing recorded after the stop');
+  seq.setCurrentTime(500);        // back in the recorded part: recording again
+  seq.setSequenceData(song);
+  assert.equal(seq.recordingActive, true);
+  assert.ok(seq.take, 'a take is open in the recorded part');
+});
+
+test('system messages (active sensing, clock) are not part of a take', () => {
+  const { takes, play, runTo } = rig(loopingSong());
+  play(300, 0xfe, undefined, undefined);
+  play(500, 0x90, 60, 90); play(600, 0xf3, null, null); play(700, 0x80, 60, 0);
+  runTo(2100);
+  assert.deepEqual(notesOf(takes[0]).map((e) => e[1]), [0x90, 0x80]);
+});
