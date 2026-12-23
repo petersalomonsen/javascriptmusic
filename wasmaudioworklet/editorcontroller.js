@@ -8,7 +8,7 @@ import './webaudiomodules/preseteditor.js';
 import { setInstrumentNames, appendToSubtoolbar1 } from './app.js';
 import { toggleSpinner } from './common/ui/progress-spinner.js';
 
-import { readfile, writefileandstage, unlinkfile, initWASMGitClient, addRemoteSyncListener, getConfig, listfiles } from './wasmgit/wasmgitclient.js';
+import { readfile, writefileandstage, unlinkfile, initWASMGitClient, addRemoteSyncListener, getConfig, requestSong, listfiles } from './wasmgit/wasmgitclient.js';
 import { transpileDspSource } from './faust/faust-rs-transpile.js';
 import { saveFaustSource, isFaustSource, isLibrary, isScratch } from './faust/faust-files.js';
 import { createPatternToolsGlobal } from './pattern_tools.js';
@@ -918,6 +918,8 @@ process = os.sawtooth(freq) * gain * en.adsr(0.01, 0.1, 0.7, 0.2, gate);
     // Optional override for the git origin remote (any git-http URL). Parsed via
     // URLSearchParams so a remote URL containing '=' / ':' survives decoding.
     const remoteparam = new URLSearchParams(location.search).get('remote');
+    // Which of the repo's `allsongs` to open, instead of the config's active one.
+    const songparam = new URLSearchParams(location.search).get('song');
 
     // Landing with NO content source at all (no gitrepo/gist/pngurl and no
     // previously stored localStorage work): boot into a local-only OPFS
@@ -952,7 +954,7 @@ process = os.sawtooth(freq) * gain * en.adsr(0.01, 0.1, 0.7, 0.2, gate);
         console.log(`loaded from gist ${gistid}: ${songfilename}`);
     } else if (gitrepoparam) {
         const repoName = gitrepoparam.split('=')[1];
-        gitrepoconfig = await initWASMGitClient(repoName, remoteparam);
+        gitrepoconfig = requestSong(await initWASMGitClient(repoName, remoteparam), songparam);
         appendToSubtoolbar1(document.createElement('wasmgit-ui'));
         // wasm-git is ready — connect the bridge and pull the full tree.
         // Repo identity lets the relay isolate this tab into its own
