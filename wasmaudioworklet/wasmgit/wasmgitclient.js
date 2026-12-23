@@ -36,6 +36,10 @@ let discardChangesButton;
 let deleteLocalButton;
 let switchSongButton;
 
+// The song asked for with `?…&song=<name>`, until another one is picked in the
+// song dialog. See withRequestedSong.
+let requestedSong = null;
+
 const remoteSyncListeners = [];
 
 let workerMessageListeners = [];
@@ -577,10 +581,36 @@ export async function repoHasChanges() {
     return result;
 }
 
+// Find an `allsongs` entry by name (ignoring case) or by its song file.
+export function findSong(config, song) {
+    const songs = config?.allsongs || [];
+    const wanted = song.trim().toLowerCase();
+    return songs.find(s => s.name === song)
+        || songs.find(s => s.name?.trim().toLowerCase() === wanted)
+        || songs.find(s => s.songfilename === song);
+}
+
+// Select the `?…&song=` song on top of the config, without writing the config:
+// following a link must not leave uncommitted changes in the visitor's clone.
+function withRequestedSong(config) {
+    const song = requestedSong && findSong(config, requestedSong);
+    return song ? { ...config, ...song } : config;
+}
+
+// Called at boot with the `song` URL parameter. Returns the config to load.
+export function requestSong(config, song) {
+    requestedSong = song;
+    if (song && !findSong(config, song)) {
+        console.warn(`No song named "${song}" in this repo, opening the default. Available:`,
+            (config?.allsongs || []).map(s => s.name));
+    }
+    return withRequestedSong(config);
+}
+
 export async function getConfig() {
     const config = await readfile(CONFIG_FILE);
     if (config) {
-        return JSON.parse(config);
+        return withRequestedSong(JSON.parse(config));
     } else {
         return [];
     }
@@ -607,6 +637,13 @@ export async function changeCurrentSong(songNdx) {
     const config = JSON.parse(await readfile(CONFIG_FILE));
     Object.assign(config, config.allsongs[songNdx]);
     await writefileandstage(CONFIG_FILE, JSON.stringify(config, null, 1));
+    if (requestedSong) {
+        // The config holds the selection now; drop `song=` from the address so
+        // a reload doesn't go back to the song in the link.
+        requestedSong = null;
+        const search = location.search.substring(1).split('&').filter(p => !p.startsWith('song=')).join('&');
+        history.replaceState(history.state, '', `${location.pathname}?${search}${location.hash}`);
+    }
     remoteSyncListeners.forEach(async remoteSyncListener => remoteSyncListener(await callAndWaitForWorker({ command: 'dir' })));
 }
 

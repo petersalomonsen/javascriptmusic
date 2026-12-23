@@ -203,6 +203,18 @@ With no config file these are auto-detected (first `*.js` → song, first `*.ts`
 }
 ```
 
+To link straight to one of the songs, add `song=` with its `name` from
+`allsongs` (upper/lower case doesn't matter) or its `songfilename`:
+
+```
+https://webassemblymusic.pages.dev/?gitrepo=<name>&song=My%20song
+```
+
+It only chooses what the link opens; `wasmmusic.config.json` is left alone, so
+the visitor gets no uncommitted changes. Without `song=`, or when no song matches,
+the config's active song opens. Switching songs in the app removes `song=` from
+the address.
+
 Optional folders:
 
 - `faust/**/*.dsp` (+ transpiled `*.ts`) — Faust instruments/effects. The Faust
