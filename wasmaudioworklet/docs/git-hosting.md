@@ -110,19 +110,40 @@ https://<origin>/?gitrepo=mysketch&remote=https://<origin>/gitproxy/github.com/<
    ```
    http://localhost:8080/?gitrepo=mysketch&remote=https://<proxy-origin>/gitproxy/github.com/<user>/<repo>.git
    ```
-3. Hand the git worker your token — in the browser console:
-   ```js
-   setGitToken('<your-fine-grained-PAT>', 'yourname', 'you@example.com')
-   ```
-   (A proper token-input UI is a follow-up; this console hook is the current way.)
-4. Click **Commit & Sync**. The worker pushes with `Authorization: Bearer <token>`;
-   the proxy rewrites it to Basic and forwards to GitHub.
+3. Click **Author** and enter your GitHub username (see below).
+4. Click **Commit & Sync**, and paste the token when the app asks for it. The
+   worker pushes with `Authorization: Bearer <token>`; the proxy rewrites it to
+   Basic and forwards to GitHub. The token is kept until the tab is closed. From
+   the browser console, `setGitToken('<PAT>', 'yourname', 'you@example.com')`
+   sets the token and the author in one go.
 
 To a **gist** instead, use `…/gitproxy/gist.github.com/<gist-id>.git` in step 2.
 
 Validated live (2026-07): `GET info/refs` against `github.com` through the
 deployed proxy returns the ref advertisement with CORS headers — so clone works;
 authenticated push follows the same path with the token from step 3.
+
+#### Who commits are by
+
+The **Author** button next to "Commit & Sync" (also in the commit dialog) sets
+the name and email of the commits you make in the app. With a GitHub username
+and no email, the app looks the account up on GitHub and uses its noreply address
+(`<id>+<username>@users.noreply.github.com`), so GitHub links the commits to you
+without your email being published. The author is stored in the browser and used
+for every repo. It is separate from the token: the token decides whether you may
+push, not who the commit is by. Commits already made keep their author.
+
+If you never set one, commits are by the NEAR account you signed in with, or by
+`wasmmusic` / `ANONYMOUS`.
+
+#### Letting the studio agent commit
+
+Ask the agent to "commit and push": its `commit_and_push` tool does what
+"Commit & Sync" does, with the same author and token, and saves unsaved editor
+text first. On a NEAR repo you have to press "Commit & Sync" yourself the first
+time, because the wallet only opens on a click. The end of the conversation
+(the agent's answer) is saved after the commit, so there is
+always a small change left for the next one.
 
 #### Preventing abuse
 

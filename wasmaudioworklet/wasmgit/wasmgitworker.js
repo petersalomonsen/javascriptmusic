@@ -37,6 +37,9 @@ globalThis.wasmGitModuleOverrides = {
 let accessToken = 'ANONYMOUS';
 let username = 'ANONYMOUS';
 let useremail = 'anonymous';
+// The author the user chose for their commits (see commitidentity.js). Wins
+// over the name that comes with a token or a NEAR key.
+let commitIdentity = null;
 let lastHttpRequest;
 XMLHttpRequest.prototype._open = XMLHttpRequest.prototype.open;
 XMLHttpRequest.prototype.open = function (method, url, async, user, password) {
@@ -114,6 +117,11 @@ onmessage = async (msg) => {
       || stdout.indexOf('Untracked files:') > -1;
   }
 
+  // The commit HEAD points at; '' in a repo without commits.
+  function headCommit() {
+    try { callAndCaptureOutput(['rev-parse', 'HEAD']); return stdout.trim(); } catch (e) { return ''; }
+  }
+
   function readdir() {
     ensureChdir(currentRepoDir);
     return FS.readdir('.');
@@ -124,6 +132,9 @@ onmessage = async (msg) => {
     username = msg.data.username;
     useremail = msg.data.useremail;
     postMessage({ accessTokenConfigured: true });
+  } else if (msg.data.command === 'setidentity') {
+    commitIdentity = { username: msg.data.username, useremail: msg.data.useremail };
+    postMessage({ id: msg.data.id });
   } else if (msg.data.command === 'writefileandstage') {
     ensureChdir(currentRepoDir);
     // Create parent dirs if any (e.g. faust/foo.dsp needs faust/ first).
@@ -191,9 +202,12 @@ onmessage = async (msg) => {
   } else if (msg.data.command === 'repohaschanges') {
     postMessage({ repohaschanges: repoHasChanges() });
   } else if (msg.data.command === 'commitpullpush') {
+    let committed = false;
+    let err = null;
     if (repoHasChanges()) {
-      callMainInDir(['config', 'user.name', username]);
-      callMainInDir(['config', 'user.email', useremail]);
+      const headBefore = headCommit();
+      callMainInDir(['config', 'user.name', commitIdentity?.username || username]);
+      callMainInDir(['config', 'user.email', commitIdentity?.useremail || useremail]);
       // Stage everything dirty in the working tree. lg2's `add` mirrors
       // libgit2's example add.c which only accepts the LONG-form flags
       // (--verbose / --dry-run / --update), not the short ones (-v/-n/-u)
@@ -209,9 +223,11 @@ onmessage = async (msg) => {
       callMainInDir(['add', '.']);
       callMainInDir(['add', '--update', '.']);
       callMainInDir(['commit', '-m', msg.data.commitmessage]);
+      // lg2 only prints when a commit fails, so look at HEAD.
+      committed = headCommit() !== headBefore;
+      if (!committed) { err = 'the changes could not be committed'; }
     }
 
-    let err = null;
     let httpStatus;
     lastHttpRequest = null;
     try {
@@ -221,7 +237,7 @@ onmessage = async (msg) => {
       }
       callAndCaptureOutput(['push']);
     } catch (e) {
-      err = e.message;
+      err = (err ? `${err}; ` : '') + e.message;
       if (lastHttpRequest) {
         httpStatus = lastHttpRequest.status;
         err += ` http status: ${httpStatus}`;
@@ -230,8 +246,8 @@ onmessage = async (msg) => {
     console.log(currentRepoDir, 'persisted via OPFS');
     // The status is reported as its own field, not just appended to the message,
     // so the client can act on a 401 (ask for a token, retry) without parsing
-    // the error string.
-    postMessage({ id: msg.data.id, error: err ? err : undefined, httpStatus, dircontents: readdir() });
+    // the error string. `committed` tells a failed push from a failed commit.
+    postMessage({ id: msg.data.id, error: err ? err : undefined, httpStatus, committed, dircontents: readdir() });
   } else if (msg.data.command === 'synclocal') {
     // Candidates in priority order: the canonical `?gitrepo=`-derived name
     // first, then the LEGACY remote-derived name a pre-#183 `?…&remote=` clone

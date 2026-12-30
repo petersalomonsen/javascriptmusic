@@ -5,12 +5,13 @@
 // editors, the compiler, the audio worklet) and send the result back. This is
 // the "full in-app" path: tool calls operate on the browser, not on disk.
 
-import { songsourceeditor, synthsourceeditor, shadersourceeditor } from '../editorcontroller.js';
+import { songsourceeditor, synthsourceeditor, shadersourceeditor, editorFilePaths } from '../editorcontroller.js';
 import { renderShaderFrames } from '../visualizer/fragmentshader.js';
 import { transpileDspSource } from '../faust/faust-rs-transpile.js';
 import { saveFaustSource, libraryDependents, isFaustSource, isLibrary, isScratch, clearScratch, scratchImports } from '../faust/faust-files.js';
 import { formatDiagnosticsForAgent } from '../faust/faust-diagnostics.js';
-import { readfile, writefileandstage, unlinkfile, listfiles, gitCommand, gitLog, worker as gitWorker } from '../wasmgit/wasmgitclient.js';
+import { readfile, writefileandstage, unlinkfile, listfiles, gitCommand, gitLog,
+  commitAndSyncRemote, commitAuthor, needsNearSignIn, worker as gitWorker } from '../wasmgit/wasmgitclient.js';
 import {
   applyEditToText, changedSpan, grepText, normDsp, faustRegistrationHint, songSourceWarnings,
   summarizeSongEvents, formatSongSummary, songEventWarnings, songBpmFromSource, declaredInstruments,
@@ -465,6 +466,47 @@ const registry = {
     } catch (e) {
       return { __error: `couldn't read ${spec} from git: ${String(e?.error || e?.message || e)}` };
     }
+  },
+  // The app's Commit & Sync button. After a sync the editors are reloaded from
+  // the repo, so unsaved text is written there first: it would be lost, and the
+  // user means what they see when they say "commit this".
+  commit_and_push: async ({ message } = {}) => {
+    const text = String(message ?? '').trim();
+    if (!text) return { __error: 'commit_and_push: a commit message is required' };
+    if (!gitWorker) return { __error: 'commit_and_push: no project repo is open (the app needs ?gitrepo=<name>)' };
+    if (needsNearSignIn()) {
+      return { __error: 'commit_and_push: nothing was committed. This repo is on NEAR and the user has not signed in; only a click by them can open the wallet. Ask them to press "Commit & Sync" once; after that you can do it.' };
+    }
+    const notes = [];
+    const paths = editorFilePaths();
+    for (const [name, editor] of [['song', songsourceeditor], ['synth', synthsourceeditor], ['shader', shadersourceeditor]]) {
+      const source = editor.doc.getValue();
+      if (!source.trim()) continue;
+      if (!paths[name]) { notes.push(`The ${name} editor has never been saved, so it is not in the repo (compile saves it).`); continue; }
+      const saved = await readfile(paths[name]).catch(() => null);
+      if (saved === source) continue;
+      await writefileandstage(paths[name], source);
+      notes.push(`${paths[name]} had unsaved edits; they were saved first, without compiling.`);
+    }
+    let result;
+    try {
+      result = await commitAndSyncRemote(text);
+    } catch (e) {
+      const why = String(e?.error || e?.message || e).trim();
+      return { __error: [
+        e?.committed ? 'The changes ARE committed locally, but the push FAILED, so they are not on the remote.' : 'Nothing new was committed, and syncing with the remote FAILED.',
+        why,
+        e?.httpStatus === 401 ? 'The remote needs an access token and none was accepted.' : '',
+        ...notes,
+      ].filter(Boolean).join('\n') };
+    }
+    const author = commitAuthor();
+    return [
+      result.committed ? 'committed and pushed' : 'there was nothing to commit; the repo is synced with the remote',
+      result.committed ? (author ? `author: ${author.username} <${author.useremail}>`
+        : 'author: ANONYMOUS, because none is set. The user can set it with the "Author" button next to "Commit & Sync".') : '',
+      ...notes,
+    ].filter(Boolean).join('\n');
   },
   // Write a .dsp AND transpile it to AssemblyScript (same as the app's faust save):
   // persists faust/<name>.dsp + faust/<name>.ts and reports the generated classes.

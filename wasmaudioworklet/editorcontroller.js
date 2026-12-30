@@ -30,6 +30,13 @@ export let synthsourceeditor;
 export let shadersourceeditor;
 export let faustsourceeditor;
 let gitrepoconfig = null;
+
+// The repo file behind each editor, null for a document never saved.
+export const editorFilePaths = () => ({
+    song: gitrepoconfig?.songfilename || null,
+    synth: gitrepoconfig?.synthfilename || null,
+    shader: gitrepoconfig?.fragmentshader || null,
+});
 let currentFaustFilename = null;
 let lastSavedFaustSource = null;
 // True only once the current source has transpiled successfully and its .ts is

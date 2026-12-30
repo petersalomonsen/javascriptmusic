@@ -6,7 +6,7 @@
         left: 0;
         right: 0;
         width: 80%;
-        height: 300px;
+        height: 340px;
         margin: auto;
         text-align: center;
         padding: 20px;
@@ -36,6 +36,12 @@
         width: 80%;
         height: 80px;
     }
+    .author, .author button {
+        font-size: 14px;
+    }
+    .author button {
+        padding: 2px 6px;
+    }
     #diffarea {
         overflow: scroll;
         text-align: left;
@@ -47,6 +53,10 @@
     Enter commit message<br />
     <textarea id="commitMessageField">edits from livecode environment</textarea>
     <br />
+    <div class="author">
+        Author: <span id="commitauthor"></span>
+        <button id="changeauthorbutton">Change</button>
+    </div>
     <div>
         <pre id="diffarea"></pre>
     </div>
