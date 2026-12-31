@@ -161,6 +161,7 @@ export function createHeadlessStudio({ project = {}, repoRoot = REPO } = {}) {
     // ---- git (none here) ----
     git_log: async () => '(no git history in the headless studio)',
     read_committed: async ({ path: p }) => ({ __error: `no git history in the headless studio (asked for ${p})` }),
+    commit_and_push: async () => ({ __error: 'no git repo in the headless studio' }),
     // ---- build ----
     compile: async () => {
       try { state.events = await compileSong(state.song); }

@@ -1,6 +1,7 @@
 import { initNear, authdata as nearAuthData, ensureAuth as nearEnsureAuth, isNearRepo, logout as nearLogout } from './nearacl.js';
 import { toggleSpinner } from '../common/ui/progress-spinner.js';
 import { modal, modalPrompt } from '../common/ui/modal.js';
+import { loadCommitIdentity, storeCommitIdentity, resolveCommitIdentity } from './commitidentity.js';
 
 async function registerNearGitServiceWorker() {
     await navigator.serviceWorker.register('/near-git-sw.js', { type: 'module' });
@@ -35,6 +36,7 @@ let commitAndPushButton;
 let discardChangesButton;
 let deleteLocalButton;
 let switchSongButton;
+let commitAuthorButton;
 
 // The song asked for with `?…&song=<name>`, until another one is picked in the
 // song dialog. See withRequestedSong.
@@ -70,6 +72,69 @@ export async function gitCommand(command, args = []) {
     return res.result;
 }
 
+// The author the next commit gets: the one the user chose, else the name that
+// comes with the credentials in use. Null when there is neither (the worker
+// then commits as ANONYMOUS).
+export function commitAuthor() {
+    return loadCommitIdentity() || credentialsAuthor;
+}
+let credentialsAuthor = null;
+
+export async function setCommitIdentity(identity) {
+    storeCommitIdentity(identity);
+    if (worker) await callAndWaitForWorker({ command: 'setidentity', ...identity });
+    updateCommitAuthorButton();
+}
+
+function updateCommitAuthorButton() {
+    if (!commitAuthorButton) return;
+    const author = commitAuthor();
+    commitAuthorButton.textContent = `Author: ${author ? author.username : 'not set'}`;
+    commitAuthorButton.title = author ? `Commits are by ${author.username} <${author.useremail}>` : 'Set who your commits are by';
+}
+
+// Ask who commits should be by. Stays open until the input is usable or the
+// user cancels. Returns true when an identity was saved.
+export async function promptForCommitIdentity() {
+    const chosen = loadCommitIdentity();
+    const done = modal(`
+        <h3>Commit author</h3>
+        <p>GitHub username (or any name)<br><input id="commit-identity-name" type="text" size="36"></p>
+        <p>Email<br><input id="commit-identity-email" type="text" size="36"
+            placeholder="empty: your GitHub noreply address"></p>
+        <p id="commit-identity-error"></p>
+        <p>
+            <button id="commit-identity-cancel">Cancel</button>
+            <button id="commit-identity-save">Save</button>
+        </p>`);
+    const root = [...document.querySelectorAll('common-modal')].pop().shadowRoot;
+    const field = (id) => root.getElementById(`commit-identity-${id}`);
+    field('name').value = chosen?.username || '';
+    field('email').value = chosen?.useremail || '';
+    const save = async () => {
+        if (field('save').disabled) return;
+        field('save').disabled = true;
+        field('error').textContent = '';
+        try {
+            await setCommitIdentity(await resolveCommitIdentity({ username: field('name').value, useremail: field('email').value }));
+            root.result(true);
+        } catch (e) {
+            field('error').textContent = e.message || String(e.error || e);
+            field('save').disabled = false;
+        }
+    };
+    field('save').onclick = save;
+    field('cancel').onclick = () => root.result(false);
+    for (const id of ['name', 'email']) {
+        field(id).onkeydown = (e) => {
+            if (e.key === 'Enter') save();
+            else if (e.key === 'Escape') root.result(false);
+        };
+    }
+    field('name').focus();
+    return await done;
+}
+
 // Give the git worker a bring-your-own auth token (e.g. a GitHub fine-grained
 // PAT) + commit identity, so "Commit & Sync" can push to a `remote=…/gitproxy/…`
 // target. The worker sends it as `Authorization: Bearer <token>`; the CORS proxy
@@ -82,6 +147,8 @@ export async function setGitAuthToken(token, { username = 'wasmmusic', useremail
             return true;
         });
         worker.postMessage({ accessToken: token, username, useremail });
+        credentialsAuthor = { username, useremail };
+        updateCommitAuthorButton();
     });
 }
 
@@ -141,6 +208,8 @@ async function applyStoredGitToken() {
  * a key is already stored, and again straight after a just-in-time sign-in.
  */
 async function sendNearCredentials(auth) {
+    credentialsAuthor = { username: auth.username, useremail: auth.useremail || auth.username };
+    updateCommitAuthorButton();
     await new Promise(resolve => {
         workerMessageListeners.push((msg) => {
             if (msg.data.accessTokenConfigured) { resolve(); }
@@ -178,12 +247,16 @@ export async function initWASMGitClient(gitrepo, remoteUrl) {
         workerMessageListeners = workerMessageListeners.filter(listener => listener(msg) === true);
     }
 
+    const identity = loadCommitIdentity();
+    if (identity) await setCommitIdentity(identity);
+
     // BYO-host auth hook: from the console,
     //   setGitToken('<github-fine-grained-PAT>', 'yourname', 'you@example.com')
     // Persisted in sessionStorage so it's applied BEFORE the clone on reload —
     // needed to clone/push a PRIVATE repo through a `remote=…/gitproxy/…` target.
     window.setGitToken = (token, username, useremail) => {
         try { sessionStorage.setItem(GIT_TOKEN_KEY, JSON.stringify({ token, username, useremail })); } catch (e) { /* private mode */ }
+        if (username && useremail) setCommitIdentity({ username, useremail });
         return setGitAuthToken(token, { username, useremail });
     };
 
@@ -426,13 +499,19 @@ export async function pull() {
     return result;
 }
 
+// True when a push would first have to open the wallet. That needs a click by
+// the user: without one the popup is blocked and the page navigates away.
+export const needsNearSignIn = () => isNearRepo() && !nearAuthData;
+
+// Resolves with `committed` (false: there was nothing to commit). A rejection
+// carries it too: true means the commit was made and only the sync failed.
 export async function commitAndSyncRemote(commitmessage) {
     // Push is the ONLY operation that needs a NEAR key — clone, pull and the
     // song list are view calls — so this is where we ask for one, rather than
     // greeting every visitor with a sign-in button. A local `workspace` repo
     // and a `remote=` host (which uses a PAT) both answer false to isNearRepo
     // and are never prompted.
-    if (isNearRepo() && !nearAuthData) {
+    if (needsNearSignIn()) {
         const auth = await nearEnsureAuth();
         if (!auth) {
             throw new Error('Sign-in required to push to this NEAR repository');
@@ -459,7 +538,15 @@ export async function commitAndSyncRemote(commitmessage) {
         const gotToken = await promptForGitToken(
             'Push was rejected (401). Fine-grained PAT with Contents: read/write on this repo.');
         if (!gotToken) { throw e; }
-        dircontents = await push();
+        // The retry finds nothing left to commit; what counts is the first try.
+        const { committed } = e;
+        try {
+            dircontents = await push();
+        } catch (retryError) {
+            retryError.committed ||= committed;
+            throw retryError;
+        }
+        dircontents.committed ||= committed;
     }
 
     remoteSyncListeners.forEach(remoteSyncListener => remoteSyncListener(dircontents));
@@ -710,6 +797,10 @@ customElements.define('wasmgit-ui',
                 }
             };
 
+            commitAuthorButton = this.shadowRoot.getElementById('commitAuthorButton');
+            commitAuthorButton.onclick = () => promptForCommitIdentity();
+            updateCommitAuthorButton();
+
             switchSongButton = this.shadowRoot.getElementById('switchSongButton');
             switchSongButton.addEventListener('click', async () => {
                 const config = await getConfig();
@@ -761,6 +852,16 @@ customElements.define('wasmgit-commit-modal',
             const uihtml = await fetch('wasmgit/commitmessagemodal.html').then(r => r.text());
             this.shadowRoot.innerHTML = uihtml;
             this.shadowRoot.getElementById('diffarea').innerHTML = await diff();
+            const showAuthor = () => {
+                const author = commitAuthor();
+                this.shadowRoot.getElementById('commitauthor').textContent =
+                    author ? `${author.username} <${author.useremail}>` : 'not set (ANONYMOUS)';
+            };
+            showAuthor();
+            this.shadowRoot.getElementById('changeauthorbutton').onclick = async () => {
+                await promptForCommitIdentity();
+                showAuthor();
+            };
             this.proceedButtonPromise = new Promise((resolve, reject) => {
                 this.shadowRoot.getElementById('proceedbutton').onclick = resolve
                 this.shadowRoot.getElementById('cancelbutton').onclick = reject;
