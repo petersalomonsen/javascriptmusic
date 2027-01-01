@@ -90,7 +90,7 @@ concurrency:
 
 jobs:
   build-and-publish:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     # The faust-rs workspace is a compiler: a cold cargo build is the long pole.
     timeout-minutes: 120
     # Free-text inputs reach the shell as environment variables, never
