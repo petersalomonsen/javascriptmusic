@@ -6,7 +6,7 @@
 // made a voice+effect file either declare the 14 math helpers twice
 // (TS2300 in asc) or lose a sub-module. Synthetic fixtures — the real shape
 // is exercised end to end by e2e/faust-rs-transpile.spec.js.
-import { splitNativeSource, transpileDsp, assembleSingleFile, assembleBundle, transpileEffect, uncheckStateAccesses } from './transpile-core.js';
+import { splitNativeSource, transpileDsp, assembleSingleFile, assembleBundle, transpileEffect, uncheckStateAccesses, parenthesizeConditionalLoopBounds } from './transpile-core.js';
 
 const HELPERS = `function _fmodf(a: f32, b: f32): f32 {
   return a % b;
@@ -166,6 +166,14 @@ describe('transpile-core: native output split', () => {
         assert.strictEqual(u('if (this.fRec0[<i32>(0)] == 1.0) {}'), 'if (unchecked(this.fRec0[<i32>(0)]) == 1.0) {}');
         // host buffers are not generated state and keep their checks
         assert.strictEqual(u('outputs[<i32>(0)] = x;'), 'outputs[<i32>(0)] = x;');
+    });
+
+    it('keeps a conditional loop bound from parsing as type arguments', () => {
+        const p = parenthesizeConditionalLoopBounds;
+        assert.strictEqual(p('for (let lOd1: i32 = 0; lOd1 < (iTemp2 ? this.iConst3 : <i32>(0)); lOd1 = lOd1 + 1) {'),
+            'for (let lOd1: i32 = 0; (lOd1) < (iTemp2 ? this.iConst3 : <i32>(0)); lOd1 = lOd1 + 1) {');
+        const plain = 'for (let l0: i32 = 0; l0 < 2; l0 = l0 + 1) {';
+        assert.strictEqual(p(plain), plain);
     });
 
     it('carries the sub-modules of a standalone stereo effect', () => {
