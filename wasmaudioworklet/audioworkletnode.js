@@ -8,6 +8,7 @@ import { getAudioWorkletModuleUrl } from './common/audioworkletmodules.js';
 import { AudioWorkletProcessorSequencerModule } from './midisequencer/audioworkletprocessorsequencer.js';
 import { isSointuSong } from './sointu/playsointu.js';
 import { modalOkCancel } from './common/ui/modal.js';
+import { getLiveOptimizeLevel, setLiveOptimize } from './synth1/optimizelevel.js';
 // The code in the main global scope.
 
 export function initAudioWorkletNode(componentRoot) {
@@ -224,18 +225,14 @@ export function initAudioWorkletNode(componentRoot) {
 
     // Wire the "Optimize AssemblyScript" checkbox. Persists to localStorage
     // so the choice survives reloads. The worker reads the same key on
-    // every compile, so the checkbox effectively toggles -O0 (fast compile,
-    // bloated wasm) vs -O1 (slower compile, hot loops inlined — needed for
-    // heavy DSPs like master_me).
+    // every compile, so the checkbox toggles -O0 (fast compile, bloated wasm)
+    // vs -O2 (slower compile, fast wasm — needed for heavy DSPs like
+    // master_me).
     const optimizeAsCheckbox = componentRoot.getElementById('toggleOptimizeAsCheckbox');
     if (optimizeAsCheckbox) {
-        const stored = localStorage.getItem('asOptimizeLevel');
-        // Default to 1 (current production setting). Treat any truthy non-zero
-        // value as "optimize on".
-        const initialLevel = stored !== null ? Number(stored) : 1;
-        optimizeAsCheckbox.checked = initialLevel >= 1;
+        optimizeAsCheckbox.checked = getLiveOptimizeLevel() > 0;
         optimizeAsCheckbox.addEventListener('change', () => {
-            localStorage.setItem('asOptimizeLevel', optimizeAsCheckbox.checked ? '1' : '0');
+            setLiveOptimize(optimizeAsCheckbox.checked);
         });
     }
 

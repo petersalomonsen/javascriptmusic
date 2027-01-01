@@ -1,3 +1,5 @@
+import { getLiveOptimizeLevel } from './optimizelevel.js';
+
 const synthcompilerworker = new Promise(resolve => {
     const worker = new Worker(new URL('moduleworkerloader.js', import.meta.url));
     worker.onmessage = () => resolve(worker);
@@ -28,13 +30,10 @@ export async function compileWebAssemblySynth(synthsource, song, samplerate, exp
                     resolve(null);
                 }
             };
-            // Pick up the live-compile optimize level from localStorage so
-            // the "Optimize AssemblyScript" toolbar checkbox can flip
-            // between fast-compile (-O0) and small-wasm (-O1) without an
-            // app reload. Export compiles ignore this and always use -O3.
-            const storedOpt = typeof localStorage !== 'undefined'
-                ? localStorage.getItem('asOptimizeLevel') : null;
-            const optimizeLevel = storedOpt !== null ? Number(storedOpt) : 1;
+            // Read on every compile, so the "Optimize AssemblyScript" toolbar
+            // checkbox works without an app reload. Export compiles ignore
+            // this and always use -O3.
+            const optimizeLevel = getLiveOptimizeLevel();
             worker.postMessage({
                 synthsource: synthsource,
                 samplerate: samplerate,
