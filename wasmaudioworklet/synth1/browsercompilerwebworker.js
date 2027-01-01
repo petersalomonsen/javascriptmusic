@@ -6,6 +6,7 @@ const wasi_main_src = 'wasi_main.ts';
 
 let assemblyscriptsynthsources;
 let lastFaustFingerprint = '';
+let lastOptimizeLevel = null;
 
 const EXPORT_MODE_WASM_LIB = 'libmodule';
 const EXPORT_MODE_MIDISYNTH_WASM_LIB = 'midilibmodule';
@@ -174,6 +175,8 @@ onmessage = async function (msg) {
         index_source = 'index.ts';
     }
 
+    const liveOpt = typeof msg.data.optimizeLevel === 'number' ? msg.data.optimizeLevel : 2;
+
     try {
         if (msg.data.song) {
             // Fully optimize if including song
@@ -196,21 +199,22 @@ onmessage = async function (msg) {
                 binary: binary
             }, binary ? [binary.buffer] : []);
         } else if (assemblyscriptsynthsources[mix_source] !== synthsource
-                   || faustFingerprint !== lastFaustFingerprint) {
+                   || faustFingerprint !== lastFaustFingerprint
+                   || liveOpt !== lastOptimizeLevel) {
             assemblyscriptsynthsources['environment.ts'] = `export const SAMPLERATE: f32 = ${samplerate};`
 
             assemblyscriptsynthsources[mix_source] = synthsource;
             lastFaustFingerprint = faustFingerprint;
+            lastOptimizeLevel = liveOpt;
             // optimizeLevel from the "Optimize AssemblyScript" toolbar
             // checkbox (via localStorage, forwarded by the main thread).
-            // Default 1. -O0 makes the compile blazing fast (~80ms) but
+            // Default 2. -O0 makes the compile blazing fast (~80ms) but
             // produces 2-4× larger wasm because AS emits per-private-field
             // get/set accessor functions and routes every `this.X` read
             // through them — fine for light DSPs, but heavy ones like
-            // master_me end up choking real-time playback. -O1 inlines
-            // the accessors and hoists invariant property loads out of
-            // hot loops; compile takes 0.5-1.7s but the wasm is honest.
-            const liveOpt = typeof msg.data.optimizeLevel === 'number' ? msg.data.optimizeLevel : 1;
+            // master_me end up choking real-time playback. -O1 inlines the
+            // accessors, but a big Faust instrument still runs about 4x slower
+            // than at -O2, which -O3 doesn't improve on.
             const { stderr, text, binary } = await compileAssemblyScript(assemblyscriptsynthsources,
                 { "runtime": "stub", "optimizeLevel": liveOpt, "shrinkLevel": 0 },
                 index_source);
