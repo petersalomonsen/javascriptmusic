@@ -159,7 +159,17 @@ export function splitNativeSource(asSource, dspClassName) {
         preamble = preamble.slice(0, subModuleStart).trim();
     }
 
+    classSource = parenthesizeConditionalLoopBounds(classSource);
+
     return { preamble, subModules: uncheckStateAccesses(subModules), classSource: uncheckStateAccesses(classSource) };
+}
+
+// An `ondemand` block with a conditional count compiles to
+// `for (let l: i32 = 0; l < (cond ? n : 0); ...)`. AssemblyScript's parser
+// reads `l < (cond ?` as the start of a call's type arguments (a function type
+// with an optional parameter) and fails; `(l) < (cond ? n : 0)` is unambiguous.
+export function parenthesizeConditionalLoopBounds(src) {
+    return src.replace(/(for \(let (\w+): i32 = 0; )\2 < \(/g, '$1($2) < (');
 }
 
 // ---------------------------------------------------------------------------
