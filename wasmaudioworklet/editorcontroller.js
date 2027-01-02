@@ -141,6 +141,15 @@ export async function initEditor(componentRoot) {
         fausteditor: () => faustsourceeditor,
     };
 
+    // The editors share their room with the agent panel and the time slider.
+    // CodeMirror only follows window resizes (and does not see editors inside a
+    // shadow root at all), so re-measure whenever that room changes.
+    new ResizeObserver(() => requestAnimationFrame(() => {
+        for (const [id, getCm] of Object.entries(cmByEditor)) {
+            if (componentRoot.getElementById(id)?.offsetParent) getCm()?.refresh();
+        }
+    })).observe(componentRoot.querySelector('.editors'));
+
     window.toggleEditors = (editorid, checked) => {
         componentRoot.getElementById(editorid).style.display = checked ? 'block' : 'none';
         const editors = componentRoot.querySelectorAll('.editor');

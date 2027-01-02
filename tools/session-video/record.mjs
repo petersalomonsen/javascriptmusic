@@ -177,8 +177,8 @@ const RECORDING_CSS = `
   .toolbar label[title^="optimize"] { display: none !important; }
   .toolbar { white-space: nowrap; }
   .subtoolbar label span { font-size: 13px; }
-  /* Full width, not 90vw — the leftover strip of a hidden editor just looks broken. */
-  #studioagentpanel { width: 100% !important; max-width: 100% !important; }
+  /* The whole workspace — the leftover strip of a hidden editor just looks broken. */
+  #studioagentpanel { flex: 1 0 100% !important; max-width: 100% !important; max-height: 100% !important; }
   .sa-log { font-size: 15px; line-height: 1.5; }
   .sa-msg-user { color: #9ecbff; font-weight: bold; }
   /* 13px keeps trailing // comments on screen at 432px instead of clipping them. */
