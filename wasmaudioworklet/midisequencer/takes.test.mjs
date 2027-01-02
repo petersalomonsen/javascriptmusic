@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 globalThis.sampleRate = 44100;
 globalThis.AudioWorkletGlobalScope = {};
 const { AudioWorkletProcessorSequencerModule } = await import('./audioworkletprocessorsequencer.js');
+const { takeFileFromWorklet } = await import('./takenotes.js');
 const { SEQ_MSG_WAIT_SIGNAL, SEQ_MSG_PART, SEQ_MSG_LOOP, SEQ_MSG_START_RECORDING, SEQ_MSG_STOP_RECORDING } =
   await import('./sequenceconstants.js');
 
@@ -128,6 +129,35 @@ test('a seek interrupts the take', () => {
   assert.equal(takes.length, 1);
   assert.equal(takes[0].complete, false);
   assert.equal(takes[0].notes.length, 2, 'the held note is ended');
+});
+
+test('a take begun mid-pass counts its beats from the start of the pass', () => {
+  for (const join of ['seek', 'pause']) {
+    const { seq, takes, runTo } = rig(loopingSong());
+    runTo(1000);
+    if (join === 'seek') seq.setCurrentTime(1000);
+    else { seq.stopTakes(); seq.resumeTakes(); }
+    runTo(1500); seq.onmidi([0x90, 60, 90]);      // song time 1500 = beat 3
+    runTo(1700); seq.onmidi([0x80, 60, 0]);
+    runTo(4100);
+    const [, late, whole] = takes.map((t) => takeFileFromWorklet(t, 'x'));
+    assert.equal(late.complete, true);
+    assert.ok(Math.abs(late.notes[0][0] - 3) < 0.02, `${join}: note at beat ${late.notes[0][0]}`);
+    assert.ok(Math.abs(late.startBeat - 2) < 0.02, `${join}: began at beat ${late.startBeat}`);
+    assert.equal(late.lengthBeats, 4);
+    assert.equal('startBeat' in whole, false, 'a whole pass has no startBeat');
+  }
+});
+
+test('a take begun mid-pass counts from startRecording when that is inside the part', () => {
+  const { seq, takes, runTo } = rig([
+    part('a', 0), record(BAR), on(BAR, 48), { time: 3 * BAR, message: [SEQ_MSG_STOP_RECORDING] }, on(4 * BAR, 50),
+  ], { performance: false });
+  runTo(BAR + 500);
+  seq.setCurrentTime(2 * BAR);
+  runTo(3 * BAR + 500);
+  const late = takeFileFromWorklet(takes[1], 'x');
+  assert.deepEqual([late.startBeat, late.lengthBeats], [4, 8]);
 });
 
 test('without takes, recording still overdubs as before', () => {

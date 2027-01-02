@@ -57,10 +57,30 @@ export function AudioWorkletProcessorSequencerModule() {
     }
 
     // ---- takes ----
-    _openTake() {
+    // Times in a take count from `startMs`. A take opened mid-pass (`joined`:
+    // after a seek, a pause, a recompile) counts from where the whole pass
+    // would have, so its notes sit at the same beats as in any other take;
+    // `joinedMs` is where it actually began.
+    _openTake(joined = false) {
       const part = this._currentPart();
+      const now = this.getCurrentTime();
       this.take = { index: ++this.takeCount, part: part ? part.name : null, folder: this.takesFolder,
-        beatMs: (part && part.beatMs) || this.takesBeatMs, startMs: this.getCurrentTime(), notes: [] };
+        beatMs: (part && part.beatMs) || this.takesBeatMs,
+        startMs: joined ? this._recordedSectionStart(part, now) : now, joinedMs: now, notes: [] };
+    }
+
+    // Where the recorded section the playhead is in starts: its startRecording,
+    // or the start of the part if recording began before it.
+    _recordedSectionStart(part, now) {
+      let marker = null;
+      for (const entry of this.sequence) {
+        if (entry.time > now) break;
+        if (entry.message.length !== 1) continue;
+        if (entry.message[0] === SEQ_MSG_START_RECORDING) marker = entry;
+        else if (entry.message[0] === SEQ_MSG_STOP_RECORDING) marker = null;
+      }
+      if (!marker) return part ? part.time : now;
+      return Math.max(marker.time, part ? part.time : 0);
     }
 
     // Close the open take at `endMs`. A note started in the last `leadInMs`
@@ -119,7 +139,7 @@ export function AudioWorkletProcessorSequencerModule() {
 
     // Playback started again: a new take, if the playhead is recording.
     resumeTakes() {
-      if (!this.take && this.recordingActive && this.takesMode) this._openTake();
+      if (!this.take && this.recordingActive && this.takesMode) this._openTake(true);
     }
 
     // From a startRecording event: takes on or off, their folder, the
@@ -196,7 +216,7 @@ export function AudioWorkletProcessorSequencerModule() {
       // A live recompile keeps the open take; recording that ended (or a
       // sequence without takes) closes it as interrupted.
       if (this.take && !(this.recordingActive && this.takesMode)) this._closeTake(this.getCurrentTime(), false);
-      if (!this.take && this.recordingActive && this.takesMode) this._openTake();
+      if (!this.take && this.recordingActive && this.takesMode) this._openTake(true);
       if (carried && this.performanceMode) this._carryOver(carried);
     }
 
@@ -261,7 +281,7 @@ export function AudioWorkletProcessorSequencerModule() {
       // the performer moved the playhead: the pass was interrupted
       if (this.take) {
         this._closeTake(from, false);
-        if (this.recordingActive && this.takesMode) this._openTake();
+        if (this.recordingActive && this.takesMode) this._openTake(true);
       }
     }
 

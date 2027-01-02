@@ -517,7 +517,10 @@ where the part is or the tempo it was played at:
 A note played a little early has a negative beat. A note held across the end
 of a pass is ended there, and its note-off is not counted in the next take.
 `complete` is false when the pass was cut short (a seek, stopping playback, a
-recompile that ends the recording). A pass with no note played is not
+recompile that ends the recording). A take that began mid-pass (playback was
+started or moved there) has `startBeat`, the beat where it began; its notes
+still count from the start of the pass, so it is placed like any other take.
+A pass with no note played is not
 saved (it still sends `wasmmusic-take`). Takes need a repo (`?gitrepo=<name>`);
 without one they are not saved and the console says so. Take files are
 ordinary new files: they go with the next commit unless deleted. The studio
