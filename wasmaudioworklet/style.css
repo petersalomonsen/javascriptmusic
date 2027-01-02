@@ -25,14 +25,34 @@ button, input, select, .checkboxlabel {
     margin: 2px;
     user-select: none;
 }
-.editors {
+/* Between the toolbars and the footer: the workspace (editors + agent panel),
+   and below it the time slider while a song plays. Everything takes its own
+   room here, so nothing covers anything else. */
+#mainarea {
     position: fixed;
     top: 70px;
-    display: flex;
     bottom: 20px;
-    width: 100%;
     left: 0;
     right: 0;
+    display: flex;
+    flex-direction: column;
+}
+#workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+}
+#workspace[data-dock="bottom"] { flex-direction: column; }
+#workspace[data-dock="right"] { flex-direction: row; }
+#workspace[data-dock="left"] { flex-direction: row-reverse; }
+.editors {
+    position: relative;
+    z-index: 0;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
 }
 
 input::placeholder {
@@ -94,9 +114,12 @@ input::placeholder {
 #errormessages {
     background-color: rgba(255, 255, 255, 0.9);
     display: none;
-    position: fixed;
+    position: absolute;
+    z-index: 20; /* above CodeMirror's own layers */
+    box-sizing: border-box;
     color: red;
-    top: 60%;
+    min-height: 40%;
+    max-height: 80%;
     padding: 20px;
     bottom: 10px;
     left: 10px;
@@ -106,27 +129,55 @@ input::placeholder {
 
 
 #timeindicator {
-    position: fixed;
-    bottom: 25px;
-    width: 99%;
-    left: 0px;
+    flex: none;
+    box-sizing: border-box;
+    width: calc(100% - 4px);
     display: none;
 }
 
 #studioagentpanel {
-    position: fixed;
-    top: 70px;
-    bottom: 20px;
-    right: 0px;
-    width: 400px;
-    max-width: 90vw;
+    position: relative;
+    flex: none;
+    box-sizing: border-box;
     background-color: #0b140b;
-    border-left: 3px solid #4a4;
+    border: 0 solid #4a4;
     display: flex;
     flex-direction: column;
-    z-index: 50;
     color: #cfc;
+    container-type: size; /* the prompt box is capped relative to the panel */
 }
+[data-dock="bottom"] > #studioagentpanel {
+    height: var(--dock-height, 300px);
+    max-height: 80%;
+    border-top-width: 3px;
+}
+[data-dock="left"] > #studioagentpanel,
+[data-dock="right"] > #studioagentpanel {
+    width: var(--dock-width, 400px);
+    max-width: 80%;
+}
+[data-dock="left"] > #studioagentpanel { border-right-width: 3px; }
+[data-dock="right"] > #studioagentpanel { border-left-width: 3px; }
+/* the draggable edge facing the editors */
+#studioagentresizer { position: absolute; z-index: 1; touch-action: none; }
+#studioagentresizer:hover, #studioagentresizer:focus-visible { background-color: #8f8; outline: none; }
+[data-dock="bottom"] #studioagentresizer { top: -3px; left: 0; right: 0; height: 6px; cursor: ns-resize; }
+[data-dock="left"] #studioagentresizer { right: -3px; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+[data-dock="right"] #studioagentresizer { left: -3px; top: 0; bottom: 0; width: 6px; cursor: ew-resize; }
+.sa-dock { display: flex; flex: none; align-items: center; margin-right: 4px; }
+.sa-dock button {
+    display: flex;
+    min-width: 0;
+    margin: 0;
+    padding: 4px;
+    border: none;
+    border-radius: 4px;
+    background: none;
+    color: #8c8;
+    cursor: pointer;
+}
+.sa-dock button:hover { background-color: #173017; }
+.sa-dock button[aria-pressed="true"] { background-color: #2a5a2a; color: #dfd; }
 .sa-statusbar { display: flex; align-items: stretch; border-bottom: 1px solid #2a2; }
 .sa-statusbar .sa-status { flex: 1; min-width: 0; border-bottom: none; }
 #studioagentaccount { font-size: 11px; flex: none; margin: 2px 4px; }
@@ -181,7 +232,7 @@ input::placeholder {
     padding: 6px;
     /* grows with what is typed (client.js fitInput), up to here, then scrolls */
     box-sizing: border-box;
-    max-height: 40vh;
+    max-height: 40cqh;
     overflow-y: auto;
 }
 #studioagentsend { min-width: 56px; }

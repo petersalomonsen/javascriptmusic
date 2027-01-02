@@ -47,6 +47,10 @@ makes a local-only one), tick the **agent** checkbox in the second toolbar to
 reveal the chat panel, and ask for something, e.g.
 *"make a four-on-the-floor beat with a simple bassline"*.
 
+The panel is docked below the editors, like a terminal. The buttons in its status
+bar move it to the left or right side, and dragging its edge resizes it; the
+browser remembers both. The editors and the time slider make room for it.
+
 The agent writes the synth + song into the editors, compiles, fixes any compile
 errors, and applies the result — all in your browser. Playback stays yours.
 

@@ -5,6 +5,7 @@
 // editors, the compiler, the audio worklet) and send the result back. This is
 // the "full in-app" path: tool calls operate on the browser, not on disk.
 
+import { initDock } from './dock.js';
 import { songsourceeditor, synthsourceeditor, shadersourceeditor, editorFilePaths } from '../editorcontroller.js';
 import { renderShaderFrames } from '../visualizer/fragmentshader.js';
 import { transpileDspSource } from '../faust/faust-rs-transpile.js';
@@ -47,7 +48,8 @@ const SESSION_FILE = 'studioagent-session.json'; // conversation stored in the O
 let shadow = null;
 let socket = null;
 let sessionId = null;
-let agentMsgEl = null; // the in-progress assistant message element
+let agentMsgEl = null; // the assistant message being written; any line logged after it closes it
+let turnText = '';     // everything the agent said this turn, across those messages
 let toolQueue = Promise.resolve(); // serialize tool execution (see tool_call below)
 let conversation = []; // [{ role: 'user' | 'agent', text }] persisted to the repo
 // Latest compact summary of the SDK session. Persisted to the repo so a clone
@@ -901,7 +903,7 @@ async function onMessage(msg) {
       toolQueue = toolQueue.then(() => runTool(msg));
       break;
     case 'done': {
-      const agentText = agentMsgEl ? agentMsgEl.textContent : '';
+      const agentText = turnText;
       if (agentText) { conversation.push({ role: 'agent', text: agentText }); saveSession(); }
       finishAgentMessage();
       stopActivity('done ✓');
@@ -927,7 +929,7 @@ async function onMessage(msg) {
     case 'stopped': { // the turn actually ended because it was stopped
       // Keep whatever the agent had already said: the work it completed before
       // the stop is real, and losing it would make Stop feel destructive.
-      const partial = agentMsgEl ? agentMsgEl.textContent : '';
+      const partial = turnText;
       if (partial) { conversation.push({ role: 'agent', text: partial }); saveSession(); }
       addLine('tool', '— stopped —');
       finishAgentMessage();
@@ -1012,7 +1014,7 @@ async function sendChat(text) {
   // One turn at a time. Sending into a running turn corrupts the shared
   // history; the caller puts the text back in the box so nothing is lost.
   if (turnRunning) {
-    addLine('tool', '— a turn is still running. Press Escape (or Stop) to end it, then send again —');
+    addNotice('— a turn is still running. Press Escape (or Stop) to end it, then send again —');
     return false;
   }
 
@@ -1020,7 +1022,7 @@ async function sendChat(text) {
     addLine('user', text);
     conversation.push({ role: 'user', text });
     saveSession();
-    startAgentMessage();
+    finishAgentMessage();
     setBusy(true);
     startActivity();
     runNearaiTurn(text);
@@ -1036,7 +1038,7 @@ async function sendChat(text) {
   addLine('user', text);
   conversation.push({ role: 'user', text });
   saveSession();
-  startAgentMessage();
+  finishAgentMessage();
   setBusy(true);
   startActivity();
   // The server has no view of OPFS, so the project's kit has to travel from
@@ -1054,7 +1056,7 @@ async function sendChat(text) {
 // session (/new starts a fresh one - worth it before a show). The stage state
 // (where the playhead is) rides with every message.
 async function sendPerformance(text) {
-  if (turnRunning) { addLine('tool', '— a turn is still running. Press Escape (or Stop) to end it, then send again —'); return false; }
+  if (turnRunning) { addNotice('— a turn is still running. Press Escape (or Stop) to end it, then send again —'); return false; }
   await sessionChain;   // a session command may still be in flight
   const parts = stageParts();
   addLine('user', text);
@@ -1072,12 +1074,12 @@ async function sendPerformance(text) {
   saveSession();
   const state = stageState();
   if (nearaiConfig()) {
-    startAgentMessage(); setBusy(true); startActivity();
+    finishAgentMessage(); setBusy(true); startActivity();
     runNearaiTurn(text, { parts, state });
     return;
   }
   if (!socket || socket.readyState !== WebSocket.OPEN) { setStatus('not connected'); return false; }
-  startAgentMessage(); setBusy(true); startActivity();
+  finishAgentMessage(); setBusy(true); startActivity();
   const kit = (await loadKit()).text;
   socket.send(JSON.stringify({ t: 'chat', mode: 'performance', text, sessionId, summary: sessionSummary, kit, parts: parts.map((p) => ({ name: p.name })), state }));
 }
@@ -1469,7 +1471,7 @@ async function runNearaiTurn(text, stage = null) {
       onToolCall: (name, args) => { addLine('tool', `⚙ ${name}`); setPhase(`running ${name}…`); },
       onRetry: (status, delayMs, attempt) => { addLine('tool', `— ${status === 429 ? 'rate limited' : status === 'network' ? 'connection dropped' : `upstream ${status}`}; retry ${attempt} in ${delayMs / 1000}s —`); setPhase(`retrying (${status})…`); },
     });
-    const agentText = agentMsgEl ? agentMsgEl.textContent : '';
+    const agentText = turnText;
     if (agentText) { conversation.push({ role: 'agent', text: agentText }); saveSession(); }
     finishAgentMessage();
     if (!agentText && answered === false) {
@@ -1558,7 +1560,10 @@ function abortTurn() {
   }
 }
 
+// The log reads in the order things happened: whatever the agent says after
+// this line starts a new message below it, so the reply ends up last.
 function addLine(kind, text) {
+  agentMsgEl = null;
   const log = el('studioagentlog');
   const line = document.createElement('div');
   line.className = `sa-msg-${kind}`;
@@ -1567,10 +1572,20 @@ function addLine(kind, text) {
   log.scrollTop = log.scrollHeight;
   return line;
 }
+// A remark to the user that is not part of the turn: it goes above a message
+// still being written, rather than cutting it in two.
+function addNotice(text) {
+  const current = agentMsgEl;
+  const line = addLine('tool', text);
+  if (!current) return;
+  current.before(line);
+  agentMsgEl = current;
+}
 // A rendered contact sheet in the log — what render_shader handed the model.
 function addImage(dataUrl, caption) {
   const log = el('studioagentlog');
   if (!log) return;
+  agentMsgEl = null;
   const line = document.createElement('div');
   line.className = 'sa-msg-tool sa-msg-image';
   const img = document.createElement('img');
@@ -1583,14 +1598,19 @@ function addImage(dataUrl, caption) {
   log.appendChild(line);
   log.scrollTop = log.scrollHeight;
 }
-function startAgentMessage() { agentMsgEl = addLine('agent', ''); }
 function appendAgentText(t) {
-  if (!agentMsgEl) startAgentMessage();
+  if (!agentMsgEl) {
+    t = t.trimStart();
+    if (!t) return; // models emit blank text between tool calls
+    agentMsgEl = addLine('agent', '');
+    if (turnText) turnText += '\n\n';
+  }
   agentMsgEl.textContent += t;
+  turnText += t;
   const log = el('studioagentlog');
   log.scrollTop = log.scrollHeight;
 }
-function finishAgentMessage() { agentMsgEl = null; }
+function finishAgentMessage() { agentMsgEl = null; turnText = ''; }
 
 // ---- activity indicator: shows the agent is alive, what it's doing, elapsed time ----
 const SPIN = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
@@ -1632,6 +1652,7 @@ export function initStudioAgent(shadowRoot) {
   const panel = el('studioagentpanel');
   const form = el('studioagentform');
   const input = el('studioagentinput');
+  initDock(shadow);
 
   // The prompt box grows with what is typed (a long instruction stays readable
   // as a whole) up to the CSS max-height, then scrolls.
@@ -1647,7 +1668,10 @@ export function initStudioAgent(shadowRoot) {
 
   window.toggleStudioAgent = (checked) => {
     panel.style.display = checked ? 'flex' : 'none';
-    if (checked) input.focus();
+    if (!checked) return;
+    const log = el('studioagentlog');
+    log.scrollTop = log.scrollHeight; // lines added while hidden did not scroll it
+    input.focus();
   };
 
   form.addEventListener('submit', async (e) => {
