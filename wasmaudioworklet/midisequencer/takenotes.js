@@ -2,11 +2,13 @@
 // saved as JSON in the repo and played with playRecording(path).
 //
 //   { format: 'wasmmusic-take-v1', part, index, complete, beatMs, lengthBeats,
-//     recordedAt, notes: [[beat, status, data1, data2], ...] }
+//     startBeat?, recordedAt, notes: [[beat, status, data1, data2], ...] }
 //
 // Beats count from the take's start (negative: a note played a little early
 // for the first beat), so a take does not depend on where its part sits in
-// the song, nor on the tempo it was played at.
+// the song, nor on the tempo it was played at. A take that began mid-pass (after
+// a seek or a pause) still counts from the start of the pass; `startBeat` says
+// where it began, and is left out when it has the whole pass.
 //
 // No imports, and every top-level name is take-prefixed: this file also runs
 // inside the song sandbox, concatenated with the other sequencer sources.
@@ -22,6 +24,8 @@ const takeRound = (x, decimals) => {
 // as the file it is saved to.
 export function takeFileFromWorklet(take, recordedAt = new Date().toISOString()) {
     const beatMs = take.beatMs > 0 ? take.beatMs : 500;
+    // the clock moves in blocks of a few ms: that is not a late start
+    const lateMs = (take.joinedMs ?? take.startMs) - take.startMs;
     return {
         format: TAKE_FORMAT,
         part: take.part,
@@ -29,6 +33,7 @@ export function takeFileFromWorklet(take, recordedAt = new Date().toISOString())
         complete: take.complete,
         beatMs: takeRound(beatMs, 3),
         lengthBeats: takeRound((take.endMs - take.startMs) / beatMs, 3),
+        ...(lateMs > 20 ? { startBeat: takeRound(lateMs / beatMs, 3) } : {}),
         recordedAt,
         notes: take.notes.map(([ms, status, data1, data2]) =>
             [takeRound((ms - take.startMs) / beatMs, 3), status, data1, data2]),

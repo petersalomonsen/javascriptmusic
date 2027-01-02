@@ -412,7 +412,7 @@ const registry = {
     const lines = shown.map(({ path, t }) => {
       const notes = t.notes.filter((e) => (e[1] & 0xf0) === 0x90 && e[3] > 0).length;
       return `${path}  part ${t.part ?? '-'}, take ${t.index}, ${notes} note${notes === 1 ? '' : 's'}, ${t.lengthBeats} beats`
-        + `${t.complete ? '' : ', INTERRUPTED'}, recorded ${t.recordedAt}${used.has(path) ? '  [in the song]' : ''}`;
+        + `${t.startBeat > 0 ? `, began late at beat ${t.startBeat}` : ''}${t.complete ? '' : ', INTERRUPTED'}, recorded ${t.recordedAt}${used.has(path) ? '  [in the song]' : ''}`;
     });
     if (takes.length > shown.length) lines.push(`(${takes.length - shown.length} older not shown)`);
     return lines.join('\n');
